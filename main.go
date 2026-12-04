@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
+	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
 	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
@@ -54,6 +55,7 @@ func run() error {
 		background      = flag.Bool("background", false, "start in the system tray without showing the startup window")
 		waitForInstance = flag.Bool("wait-for-instance", false, "wait for the previous Sidekick process to exit")
 		stateDebug      = flag.Bool("state-debug", false, "preview each tray icon state, advancing every 3 seconds")
+		lootServer      = flag.String("loot-server", envOr("CR_LOOT_URL", crloot.DefaultServer), "Chain Reaction loot site URL (also CR_LOOT_URL); for this launch only")
 	)
 	flag.Usage = func() {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
@@ -64,6 +66,10 @@ func run() error {
 		})
 	}
 	flag.Parse()
+	lootBaseURL, err := crloot.NormalizeServer(*lootServer)
+	if err != nil {
+		return fmt.Errorf("-loot-server: %w", err)
+	}
 
 	// Never compete with the game for CPU.
 	prioErr := lowerPriority()
@@ -154,6 +160,20 @@ func run() error {
 	if *stateDebug {
 		a.status = stateDebugStatuses[0]
 	}
+	logger.Info("chain reaction loot server", "base_url", lootBaseURL)
+	a.loot = crloot.New(crloot.Config{
+		Server: lootBaseURL,
+		Keychain: crloot.Keychain{
+			Load: store.LoadCRLootCredentials, Save: store.SaveCRLootCredentials, Delete: store.DeleteCRLootCredentials,
+		},
+		Ledger:     crloot.StoreLedger{Store: st},
+		Installs:   a.lootInstallDirs,
+		DeviceName: installation.Name,
+		Version:    version,
+		Notify:     notify,
+		OnStatus:   a.onLootStatus,
+		Logger:     logger,
+	})
 	if *server != "" {
 		a.uploadOverride = tn.BaseURL
 	}

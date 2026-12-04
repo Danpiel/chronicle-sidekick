@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
+	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
 	"github.com/Emyrk/chronicle-sidekick/internal/pair"
@@ -61,6 +62,11 @@ type app struct {
 	token       *oauth2.Token
 	heartbeatMu sync.Mutex
 	tokenDirty  bool
+
+	// loot is the Chain Reaction loot sync, separate from Chronicle.
+	loot      *crloot.Service
+	lootMu    sync.Mutex
+	lootItems *lootMenuItems
 }
 
 type wowMenuEntry struct {
@@ -125,6 +131,12 @@ func (a *app) onReady(ctx context.Context) {
 	detectFolders := systray.AddMenuItem("Run automatic WoW detection…", "Scan common install locations and add any WoW folders found")
 	login := systray.AddMenuItemCheckbox("Start at login", "", autostart.Enabled())
 	systray.AddSeparator()
+	if loot := a.addLootMenu(); loot != nil {
+		systray.AddSeparator()
+		if a.stateDebug {
+			loot.Hide()
+		}
+	}
 	a.items.disconnect = systray.AddMenuItem("Disconnect", "Forget this computer's Chronicle sign-in")
 	a.items.disconnect.Hide()
 	quit := systray.AddMenuItem("Quit", "")
@@ -157,6 +169,7 @@ func (a *app) onReady(ctx context.Context) {
 	go a.startup(ctx)
 	go a.checkUpdate(ctx)
 	go a.reportStatus(ctx)
+	a.runLoot(ctx)
 
 	go func() {
 		for {

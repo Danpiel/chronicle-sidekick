@@ -48,6 +48,17 @@ through Sidekick's versioned local file RPC. The initial RPC surface exposes onl
 for exact filenames, TSV records, retry behavior, processing states, and instance
 links.
 
+## Chain Reaction loot
+
+For the guild Chain Reaction, Sidekick also carries raid loot between the guild site
+[cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon ChronicleCompanionForever.
+While connected it fetches the site's soft and hard reserves every minute and writes them to
+`Interface/AddOns/ChronicleCompanionForever/LootSync.lua` in every configured Forever folder that has
+the addon, and uploads the awards the addon saves in `WTF/Account/*/SavedVariables/ChronicleCompanionForever.lua`.
+The guild master and officers connect from the tray's **Лут Chain Reaction** submenu; this sign-in is
+separate from Chronicle's. `-loot-server` or `CR_LOOT_URL` points it at another site for development.
+See [the loot sync contract](docs/cr-loot-sync.md) for the endpoints and file formats.
+
 ## Development
 
 ```sh

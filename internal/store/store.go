@@ -66,6 +66,11 @@ type State struct {
 	Issues []sidekick.Issue `json:"issues,omitempty"`
 	// LastReportURL is the most recent report, for the tray menu.
 	LastReportURL string `json:"last_report_url,omitempty"`
+	// CRLootServer is the Chain Reaction loot site CRLootSent belongs to.
+	CRLootServer string `json:"cr_loot_server,omitempty"`
+	// CRLootSent maps each loot award uid to the fingerprint of the version
+	// the site last accepted or rejected, so restarts do not resend it.
+	CRLootSent map[string]string `json:"cr_loot_sent,omitempty"`
 }
 
 // EffectiveConfig returns the valid config currently applied. Older state files
@@ -242,6 +247,10 @@ func (s *Store) Get() State {
 	for k, v := range s.st.Logs {
 		cp.Logs[k] = v
 	}
+	cp.CRLootSent = make(map[string]string, len(s.st.CRLootSent))
+	for k, v := range s.st.CRLootSent {
+		cp.CRLootSent[k] = v
+	}
 	return cp
 }
 
@@ -359,6 +368,33 @@ func decodeToken(encoded string) (*oauth2.Token, error) {
 // DeleteToken removes the OAuth credentials from the OS keychain.
 func DeleteToken() error {
 	err := keyring.Delete(keyringService, keyringUser)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// crLootKeyringUser is the keychain entry of the Chain Reaction loot sign-in,
+// separate from Chronicle's so neither sign-in touches the other.
+const crLootKeyringUser = "cr-loot"
+
+// LoadCRLootCredentials reads the loot sign-in, or "" when there is none.
+func LoadCRLootCredentials() (string, error) {
+	value, err := keyring.Get(keyringService, crLootKeyringUser)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", nil
+	}
+	return value, err
+}
+
+// SaveCRLootCredentials stores the loot sign-in.
+func SaveCRLootCredentials(value string) error {
+	return keyring.Set(keyringService, crLootKeyringUser, value)
+}
+
+// DeleteCRLootCredentials removes the loot sign-in.
+func DeleteCRLootCredentials() error {
+	err := keyring.Delete(keyringService, crLootKeyringUser)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
