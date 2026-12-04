@@ -6,10 +6,18 @@
   <p>A small tray app that sends Classic World of Warcraft combat logs to the right Chronicle community.</p>
   <p>
     <a href="https://chronicleclassic.com">Chronicle</a> ·
-    <a href="https://github.com/Emyrk/chronicle-sidekick/releases/latest">Download</a> ·
+    <a href="https://github.com/Danpiel/chronicle-sidekick/releases/latest">Download</a> ·
+    <a href="https://github.com/Emyrk/chronicle-sidekick">Upstream</a> ·
     <a href="https://github.com/Emyrk/chronicle">Chronicle source</a>
   </p>
 </div>
+
+> **This is the Chain Reaction fork** of [Emyrk/chronicle-sidekick](https://github.com/Emyrk/chronicle-sidekick).
+> Combat logs still go to Chronicle; on top of that the fork carries raid loot between the guild site
+> [cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon
+> [Danpiel/ChronicleCompanionForever](https://github.com/Danpiel/ChronicleCompanionForever) (see
+> [Chain Reaction loot](#chain-reaction-loot)). Releases are Windows and Linux only, signed with the fork's own
+> update key: the fork updates itself from its own releases, never from upstream's.
 
 Sidekick runs on macOS, Windows, and Linux. It starts at login by default and automatically uploads supported combat logs after WoW exits. You can disable start-at-login from the tray menu and manage automatic uploads through **View Settings…**. Each folder's `realmlist.wtf` routes its logs to the correct Chronicle site, using one Chronicle sign-in across all supported communities.
 

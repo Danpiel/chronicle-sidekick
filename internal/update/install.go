@@ -11,7 +11,9 @@ import (
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 )
 
-const repository = "Emyrk/chronicle-sidekick"
+// repository is the fork Danpiel/chronicle-sidekick, which carries the Chain Reaction loot sync: its
+// releases are signed with its own key (update-signing-cert.pem), so an upstream release never replaces it.
+const repository = "Danpiel/chronicle-sidekick"
 
 //go:embed update-signing-cert.pem
 var updateSigningCertificate []byte
