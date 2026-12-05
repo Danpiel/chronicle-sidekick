@@ -496,7 +496,11 @@ func TestSyncReservesAndAwards(t *testing.T) {
 
 	content, err := os.ReadFile(LootSyncPath(install))
 	require.NoError(t, err)
-	want, sum := RenderLootSync(h.site.srv.URL, &h.site.sync, AllFeatures())
+	saved, err := os.Stat(savedPath(install, "ACCOUNT1"))
+	require.NoError(t, err)
+	// The site answered both awards: the file's time is the awards' upload
+	// time. It has no guild data, so the other parts stay 0.
+	want, sum := RenderLootSync(h.site.srv.URL, &h.site.sync, AllFeatures(), Uploaded{Awards: saved.ModTime().Unix()})
 	require.Equal(t, string(want), string(content))
 	require.Equal(t, sum, fileSHA(content))
 	_, err = os.Stat(LootSyncPath(noAddon))
@@ -522,6 +526,8 @@ func TestSyncReservesAndAwards(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, h.site.srv.URL, reopened.Get().CRLootServer)
 	require.Equal(t, map[string]string{"uid-1": first.Fingerprint(), "uid-2": second.Fingerprint()}, reopened.Get().CRLootSent)
+	require.Equal(t, map[string]int64{"awards": saved.ModTime().Unix(), "roster": 0, "bank": 0, "calendar": 0},
+		reopened.Get().CRLootUploaded)
 
 	// Nothing changed: a conditional GET, no upload, the file untouched.
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)

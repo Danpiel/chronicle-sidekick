@@ -69,10 +69,13 @@ type Keychain struct {
 // Ledger persists what the site last answered for, so restarts do not resend:
 // per loot award uid the award's fingerprint, and, under keys starting with
 // "guild:", the guild data (roster and bank log fingerprints, the At of the
-// last bank and calendar per guild).
+// last bank and calendar per guild). Next to it, the upload times LootSync.lua
+// reports (Uploaded).
 type Ledger interface {
 	Load(server string) map[string]string
 	Save(server string, sent map[string]string) error
+	LoadUploaded(server string) Uploaded
+	SaveUploaded(server string, up Uploaded) error
 }
 
 // Ledger keys of the guild data. Award uids never start with "guild:".
@@ -138,10 +141,12 @@ type Service struct {
 	content        []byte
 	sum            string
 	rendered       Features          // the switches content was rendered with
+	renderedUp     Uploaded          // the upload times content was rendered with
 	written        map[string]string // feature → hash of its part last written to the game
 	me             *Me
 	files          map[string]*savedFile
 	sent           map[string]string
+	uploaded       *Uploaded       // loaded from the Ledger on first use
 	wrongGuild     map[string]bool // guilds the site refused, for this sign-in
 	notifiedUpload bool
 }
@@ -376,6 +381,14 @@ func (s *Service) pass(ctx context.Context, c *api, f Features, pr *passResult) 
 	if err := s.syncGuild(ctx, c, f, scan, pr); err != nil {
 		return err // 401 or 403
 	}
+	// New upload times: rewrite LootSync.lua from the last answer, so the
+	// next /reload shows them.
+	if s.noteUploaded(f, scan) && s.last != nil {
+		s.render(f)
+		if err := s.write(f, pr); err != nil && first == nil {
+			first = err
+		}
+	}
 	return first
 }
 
@@ -490,11 +503,13 @@ func (s *Service) syncReserves(ctx context.Context, c *api, f Features, pr *pass
 	return s.write(f, pr)
 }
 
-// render renders the last answer when it or the switches changed.
+// render renders the last answer when it, the switches or the upload times
+// changed.
 func (s *Service) render(f Features) {
-	if s.content == nil || s.rendered != f {
-		s.content, s.sum = RenderLootSync(s.cfg.Server, s.last, f)
-		s.rendered = f
+	up := s.loadUploaded()
+	if s.content == nil || s.rendered != f || s.renderedUp != up {
+		s.content, s.sum = RenderLootSync(s.cfg.Server, s.last, f, up)
+		s.rendered, s.renderedUp = f, up
 	}
 }
 
@@ -646,6 +661,110 @@ func (s *Service) saveSent() {
 	if err := s.cfg.Ledger.Save(s.cfg.Server, s.sent); err != nil {
 		s.cfg.Logger.Error("save the loot sync ledger", "err", err)
 	}
+}
+
+func (s *Service) loadUploaded() Uploaded {
+	if s.uploaded == nil {
+		var up Uploaded
+		if s.cfg.Ledger != nil {
+			up = s.cfg.Ledger.LoadUploaded(s.cfg.Server)
+		}
+		s.uploaded = &up
+	}
+	return *s.uploaded
+}
+
+// noteUploaded moves the upload times forward (docs/cr-guild-sync.md,
+// "uploaded"). For each switched-on part it takes the newest modification
+// time of a SavedVariables file, read as it is now, that holds entries of the
+// part and whose entries all have a final answer from the site in the ledger;
+// a time never goes back. A file with no entries of a part does not count for
+// it. It reports whether a time changed.
+func (s *Service) noteUploaded(f Features, scan savedScan) bool {
+	if !scan.ran {
+		return false
+	}
+	sent := s.loadSent()
+	old := s.loadUploaded()
+	up := old
+	for _, file := range s.files {
+		if !file.ok {
+			continue // its data is not the file as it is now
+		}
+		at := file.modTime.Unix()
+		if f.Loot && at > up.Awards && awardsAnswered(file.awards, scan, sent) {
+			up.Awards = at
+		}
+		if f.Roster && at > up.Roster && rosterAnswered(file.guild.Roster, scan, sent) {
+			up.Roster = at
+		}
+		if f.Bank && at > up.Bank && bankAnswered(file.guild, scan, sent) {
+			up.Bank = at
+		}
+		if f.Calendar && at > up.Calendar && calendarAnswered(file.guild.Calendar, sent) {
+			up.Calendar = at
+		}
+	}
+	if up == old {
+		return false
+	}
+	s.uploaded = &up
+	s.cfg.Logger.Info("guild sync upload times", "awards", up.Awards, "roster", up.Roster, "bank", up.Bank, "calendar", up.Calendar)
+	if s.cfg.Ledger != nil {
+		if err := s.cfg.Ledger.SaveUploaded(s.cfg.Server, up); err != nil {
+			s.cfg.Logger.Error("save the guild sync upload times", "err", err)
+		}
+	}
+	return true
+}
+
+// The *Answered helpers report whether a file holds entries of a part and the
+// site has a final answer for every one. An entry counts as answered when the
+// ledger holds the version the scan merged for its uid, which is the file's
+// own or a newer one from another file.
+
+func awardsAnswered(awards []Award, scan savedScan, sent map[string]string) bool {
+	for _, a := range awards {
+		if sent[a.UID] != scan.awards[a.UID].Fingerprint() {
+			return false
+		}
+	}
+	return len(awards) > 0
+}
+
+func rosterAnswered(roster []RosterEvent, scan savedScan, sent map[string]string) bool {
+	for _, e := range roster {
+		if sent[rosterKeyPrefix+e.UID] != scan.roster[e.UID].Fingerprint() {
+			return false
+		}
+	}
+	return len(roster) > 0
+}
+
+// bankAnswered counts the bank snapshot (answered once the site took one of
+// its guild at least as new) and the log entries.
+func bankAnswered(g GuildData, scan savedScan, sent map[string]string) bool {
+	if g.Bank != nil {
+		at, ok := sent[bankKeyPrefix+g.Bank.Guild]
+		if !ok || g.Bank.At > ledgerAt(at) {
+			return false
+		}
+	}
+	for _, e := range g.BankLog {
+		if sent[bankLogKeyPrefix+e.UID] != scan.bankLog[e.UID].Fingerprint() {
+			return false
+		}
+	}
+	return g.Bank != nil || len(g.BankLog) > 0
+}
+
+// calendarAnswered: the site took a calendar of its guild at least as new.
+func calendarAnswered(c *CalendarSnapshot, sent map[string]string) bool {
+	if c == nil {
+		return false
+	}
+	at, ok := sent[calendarKeyPrefix+c.Guild]
+	return ok && c.At <= ledgerAt(at)
 }
 
 // syncAwards uploads the awards whose uid is new or whose fingerprint differs

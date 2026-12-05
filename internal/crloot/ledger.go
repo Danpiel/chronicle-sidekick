@@ -2,8 +2,9 @@ package crloot
 
 import "github.com/Emyrk/chronicle-sidekick/internal/store"
 
-// StoreLedger keeps the award fingerprints in Sidekick's state.json. They
-// belong to one site: another server starts from an empty ledger.
+// StoreLedger keeps the award fingerprints and the upload times in Sidekick's
+// state.json. They belong to one site: another server starts from an empty
+// ledger.
 type StoreLedger struct{ Store *store.Store }
 
 // Load returns a copy of the fingerprints recorded for server.
@@ -26,7 +27,41 @@ func (l StoreLedger) Save(server string, sent map[string]string) error {
 		copied[uid] = fp
 	}
 	return l.Store.Update(func(s *store.State) {
+		if s.CRLootServer != server {
+			s.CRLootUploaded = nil // another site's
+		}
 		s.CRLootServer = server
 		s.CRLootSent = copied
+	})
+}
+
+// Keys of store.State.CRLootUploaded.
+const (
+	uploadedAwards   = "awards"
+	uploadedRoster   = "roster"
+	uploadedBank     = "bank"
+	uploadedCalendar = "calendar"
+)
+
+// LoadUploaded returns the upload times recorded for server.
+func (l StoreLedger) LoadUploaded(server string) Uploaded {
+	st := l.Store.Get()
+	if st.CRLootServer != server {
+		return Uploaded{}
+	}
+	u := st.CRLootUploaded
+	return Uploaded{Awards: u[uploadedAwards], Roster: u[uploadedRoster], Bank: u[uploadedBank], Calendar: u[uploadedCalendar]}
+}
+
+// SaveUploaded replaces the recorded upload times with up, for server.
+func (l StoreLedger) SaveUploaded(server string, up Uploaded) error {
+	return l.Store.Update(func(s *store.State) {
+		if s.CRLootServer != server {
+			s.CRLootSent = nil // another site's
+		}
+		s.CRLootServer = server
+		s.CRLootUploaded = map[string]int64{
+			uploadedAwards: up.Awards, uploadedRoster: up.Roster, uploadedBank: up.Bank, uploadedCalendar: up.Calendar,
+		}
 	})
 }

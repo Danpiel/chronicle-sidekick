@@ -70,6 +70,7 @@ Bearer. Supports `If-None-Match` (the answer carries an `ETag`; `304` when uncha
       "reserves": [{"item": 18814, "name": "Тошка", "slug": "тошка-фамилия"}],
       "hard": [{"item": 17204, "note": "банк гильдии"}],
       "awards": [{"uid": "site-17", "item": 18814, "name": "Тошка", "slug": "тошка-фамилия", "kind": "ms", "at": 1764870000}],
+      "signups": [{"name": "Тошка", "slug": "тошка-фамилия", "status": "yes", "role": "healer", "group": 2}],
       "items": {"18814": {"name": "Choker of the Fire Lord", "quality": 4}}
     }
   ]
@@ -84,6 +85,10 @@ Bearer. Supports `If-None-Match` (the answer carries an `ETag`; `304` when uncha
   character key.
 - `awards` are the raid's awards on the site, for the +1 counts: `uid` is the addon's when the award came
   from it, `site-<id>` for one an officer entered on the site.
+- `signups` are the characters signed up for the raid who come (`status` `yes`) or may come (`maybe`); those who
+  said no are left out. Earliest answer first. `name` and `slug` as in `reserves`; `role` is `tank`, `healer` or
+  `dps`; `group` is the raid group an officer put the character in, from 1, or 0 for none. The addon invites them
+  (`/crl`, the Raid tab). A site from before this field sends no `signups`: Sidekick writes an empty list.
 - `items` names the reserved, hard-reserved and awarded items, keyed by item id as a string.
 
 ### Awards: `POST /api/loot/awards`
@@ -130,6 +135,7 @@ ChronicleLootSync = {
 			reserves = { { item = 18814, name = "Тошка", slug = "тошка-фамилия" } },
 			hard = { { item = 17204, note = "банк гильдии" } },
 			awards = { { uid = "site-17", item = 18814, name = "Тошка", slug = "тошка-фамилия", kind = "ms", at = 1764870000 } },
+			signups = { { name = "Тошка", slug = "тошка-фамилия", status = "yes", role = "healer", group = 2 } },
 			items = { [18814] = { name = "Choker of the Fire Lord", quality = 4 } },
 		},
 	},

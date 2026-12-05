@@ -66,11 +66,17 @@ type State struct {
 	Issues []sidekick.Issue `json:"issues,omitempty"`
 	// LastReportURL is the most recent report, for the tray menu.
 	LastReportURL string `json:"last_report_url,omitempty"`
-	// CRLootServer is the Chain Reaction loot site CRLootSent belongs to.
+	// CRLootServer is the Chain Reaction loot site CRLootSent and
+	// CRLootUploaded belong to.
 	CRLootServer string `json:"cr_loot_server,omitempty"`
 	// CRLootSent maps each loot award uid to the fingerprint of the version
 	// the site last accepted or rejected, so restarts do not resend it.
 	CRLootSent map[string]string `json:"cr_loot_sent,omitempty"`
+	// CRLootUploaded maps each part of the guild sync ("awards", "roster",
+	// "bank", "calendar") to the modification time (Unix seconds) of the
+	// newest addon SavedVariables file whose entries of that part the site all
+	// answered: the uploaded table of LootSync.lua.
+	CRLootUploaded map[string]int64 `json:"cr_loot_uploaded,omitempty"`
 	// Language is the interface language, an i18n code; "" is English.
 	Language string `json:"language,omitempty"`
 	// AutoUploadOff turns automatic uploads off on this computer, whatever
@@ -258,6 +264,10 @@ func (s *Store) Get() State {
 	cp.CRLootSent = make(map[string]string, len(s.st.CRLootSent))
 	for k, v := range s.st.CRLootSent {
 		cp.CRLootSent[k] = v
+	}
+	cp.CRLootUploaded = make(map[string]int64, len(s.st.CRLootUploaded))
+	for k, v := range s.st.CRLootUploaded {
+		cp.CRLootUploaded[k] = v
 	}
 	cp.CRFeaturesOff = append([]string(nil), s.st.CRFeaturesOff...)
 	return cp

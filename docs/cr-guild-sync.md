@@ -113,6 +113,7 @@ Answer: `{"status": "updated|stale", "events": 3}`.
 ChronicleLootSync = {
 	version = 1, site = "…", guild = "…", generated = 1796413531,
 	features = { loot = true, roster = true, bank = true, calendar = true, events = true },
+	uploaded = { awards = 1796413531, roster = 1796413531, bank = 1796410020, calendar = 0 },
 	raids = { … },
 	events = {
 		{ id = "raid-12", title = "Огненные Недра", starts = 1796420700, kind = "raid", zoneName = "Огненные Недра",
@@ -121,8 +122,17 @@ ChronicleLootSync = {
 }
 ```
 
-With `events` switched off, `events = {}`. The `-- sha256:` line covers raids, events and features, so a change
-of any of them rewrites the file.
+With `events` switched off, `events = {}`. The `-- sha256:` line covers raids, events, features and uploaded, so a
+change of any of them rewrites the file.
+
+`uploaded` tells the addon what is on the site, for its sync status. For each part (`awards`, `roster`, `bank`,
+`calendar`) it is the time the game saved the SavedVariables file (the file's modification time, Unix seconds) of
+the last upload of that part that Sidekick finished: every entry of the part it read from that file got a 200
+answer from the site (added, merged, exists or rejected alike). So whatever the addon recorded at or before that
+time is on the site (or was refused), and an entry recorded later is still waiting for a `/reload` and Sidekick.
+`0`: nothing uploaded yet, or the feature is switched off. With several accounts it is the newest such file of
+all. After an upload Sidekick rewrites `LootSync.lua` with the new times and its last sync answer, so the next
+`/reload` shows them.
 
 ## SavedVariables additions
 

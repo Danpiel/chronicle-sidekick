@@ -59,7 +59,49 @@ type Raid struct {
 	Reserves []Reserve       `json:"reserves"`
 	Hard     []HardReserve   `json:"hard"`
 	Awards   []SiteAward     `json:"awards"`
+	Signups  []Signup        `json:"signups"`
 	Items    map[string]Item `json:"items"`
+}
+
+// Signup is a character signed up for the raid who comes (status "yes") or
+// may come ("maybe"), for the addon's invites.
+type Signup struct {
+	Name   string `json:"name"`
+	Slug   string `json:"slug"`
+	Status string `json:"status"`
+	// Role is "tank", "healer" or "dps".
+	Role string `json:"role"`
+	// Group is the raid group an officer put the character in, from 1; 0 for
+	// none.
+	Group int64 `json:"group"`
+}
+
+// Uploaded tells the addon what is on the site (docs/cr-guild-sync.md): per
+// part, the modification time (Unix seconds) of the newest SavedVariables file
+// whose entries of that part all got an answer from the site; 0 for none.
+type Uploaded struct {
+	Awards   int64 `json:"awards"`
+	Roster   int64 `json:"roster"`
+	Bank     int64 `json:"bank"`
+	Calendar int64 `json:"calendar"`
+}
+
+// written is u as a LootSync.lua with the switches f holds it: a switched-off
+// part is 0.
+func (u Uploaded) written(f Features) Uploaded {
+	if !f.Loot {
+		u.Awards = 0
+	}
+	if !f.Roster {
+		u.Roster = 0
+	}
+	if !f.Bank {
+		u.Bank = 0
+	}
+	if !f.Calendar {
+		u.Calendar = 0
+	}
+	return u
 }
 
 // Reserve is one soft reserve.
@@ -105,6 +147,9 @@ func normalizedRaids(raids []Raid) []Raid {
 		if r.Awards == nil {
 			r.Awards = []SiteAward{}
 		}
+		if r.Signups == nil { // a site from before signups
+			r.Signups = []Signup{}
+		}
 		if r.Items == nil {
 			r.Items = map[string]Item{}
 		}
@@ -135,16 +180,18 @@ func sha256Hex(b []byte) string {
 }
 
 // LootSyncSHA256 is the hex SHA-256 of the canonical JSON of what a
-// LootSync.lua holds: {"raids":[…],"events":[…],"features":{…}} compact, in
-// the contracts' field order, object keys of items sorted, absent lists as []
-// and {}, and no HTML escaping. raids and events are those written, so empty
-// for a switched-off feature.
-func LootSyncSHA256(raids []Raid, events []Event, f Features) string {
+// LootSync.lua holds:
+// {"raids":[…],"events":[…],"features":{…},"uploaded":{…}} compact, in the
+// contracts' field order, object keys of items sorted, absent lists as [] and
+// {}, and no HTML escaping. raids, events and up are those written, so empty
+// or 0 for a switched-off feature.
+func LootSyncSHA256(raids []Raid, events []Event, f Features, up Uploaded) string {
 	return sha256Hex(canonicalJSON(struct {
 		Raids    []Raid   `json:"raids"`
 		Events   []Event  `json:"events"`
 		Features Features `json:"features"`
-	}{normalizedRaids(raids), normalizedEvents(events), f}))
+		Uploaded Uploaded `json:"uploaded"`
+	}{normalizedRaids(raids), normalizedEvents(events), f, up}))
 }
 
 // partSHA256 hashes one list of the file, to tell which part changed.
@@ -163,11 +210,13 @@ func lootSyncParts(sync *SyncResponse, f Features) ([]Raid, []Event) {
 }
 
 // RenderLootSync returns LootSync.lua for a sync answer from server with the
-// switches f, and the hash written on its sha256 line. A switched-off loot
-// writes raids = {}, switched-off events events = {}.
-func RenderLootSync(server string, sync *SyncResponse, f Features) ([]byte, string) {
+// switches f and the upload times up, and the hash written on its sha256 line.
+// A switched-off loot writes raids = {}, switched-off events events = {}, and
+// a switched-off part of up 0.
+func RenderLootSync(server string, sync *SyncResponse, f Features, up Uploaded) ([]byte, string) {
 	raids, events := lootSyncParts(sync, f)
-	sum := LootSyncSHA256(raids, events, f)
+	up = up.written(f)
+	sum := LootSyncSHA256(raids, events, f, up)
 	var b strings.Builder
 	b.WriteString("-- Chronicle Sidekick: Chain Reaction loot from " + commentText(server) + ". Do not edit: Sidekick rewrites it.\n")
 	b.WriteString(shaPrefix + sum + "\n")
@@ -178,6 +227,8 @@ func RenderLootSync(server string, sync *SyncResponse, f Features) ([]byte, stri
 	fmt.Fprintf(&b, "\tgenerated = %d,\n", sync.Generated)
 	fmt.Fprintf(&b, "\tfeatures = { loot = %t, roster = %t, bank = %t, calendar = %t, events = %t },\n",
 		f.Loot, f.Roster, f.Bank, f.Calendar, f.Events)
+	fmt.Fprintf(&b, "\tuploaded = { awards = %d, roster = %d, bank = %d, calendar = %d },\n",
+		up.Awards, up.Roster, up.Bank, up.Calendar)
 	if len(raids) == 0 {
 		b.WriteString("\traids = {},\n")
 	} else {
@@ -226,6 +277,13 @@ func writeRaid(b *strings.Builder, r Raid) {
 			luaString(x.UID), x.Item, luaString(x.Name), luaString(x.Slug), luaString(x.Kind), x.At)
 	}
 	b.WriteString("\t\t\tawards = " + luaList(awards) + ",\n")
+
+	signups := make([]string, len(r.Signups))
+	for i, x := range r.Signups {
+		signups[i] = fmt.Sprintf("{ name = %s, slug = %s, status = %s, role = %s, group = %d }",
+			luaString(x.Name), luaString(x.Slug), luaString(x.Status), luaString(x.Role), x.Group)
+	}
+	b.WriteString("\t\t\tsignups = " + luaList(signups) + ",\n")
 
 	// Item ids are numeric keys, in ascending order. A key that is not an
 	// integer (the contract has none) stays a string key, after the numbers.

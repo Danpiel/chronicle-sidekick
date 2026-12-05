@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/Emyrk/chronicle-sidekick/internal/store"
 )
 
 // withoutGuild is what the site decodes: the guild travels in the request.
@@ -144,7 +148,8 @@ func TestGuildFeaturesOff(t *testing.T) {
 	content, err := os.ReadFile(LootSyncPath(install))
 	require.NoError(t, err)
 	require.Contains(t, string(content),
-		"\tfeatures = { loot = false, roster = false, bank = false, calendar = false, events = false },\n\traids = {},\n\tevents = {},\n}\n")
+		"\tfeatures = { loot = false, roster = false, bank = false, calendar = false, events = false },\n"+
+			"\tuploaded = { awards = 0, roster = 0, bank = 0, calendar = 0 },\n\traids = {},\n\tevents = {},\n}\n")
 	st := h.svc.Status()
 	require.Equal(t, StateConnected, st.State)
 	require.Equal(t, Features{}, st.Features)
@@ -162,7 +167,8 @@ func TestGuildFeaturesOff(t *testing.T) {
 	require.Equal(t, 1, h.site.count(func(f *fakeSite) int { return f.conditional }))
 	content, err = os.ReadFile(LootSyncPath(install))
 	require.NoError(t, err)
-	want, _ := RenderLootSync(h.site.srv.URL, &h.site.sync, Features{Roster: true, Events: true})
+	// The roster has an event of a guild the site refuses: no roster time.
+	want, _ := RenderLootSync(h.site.srv.URL, &h.site.sync, Features{Roster: true, Events: true}, Uploaded{})
 	require.Equal(t, string(want), string(content))
 	require.Contains(t, string(content), "\traids = {},\n\tevents = {\n\t\t{ id = \"raid-12\"")
 	require.Empty(t, h.site.postedUIDs())
@@ -267,4 +273,105 @@ func TestGuildSiteErrors(t *testing.T) {
 	h.svc.Sync(ctx)
 	require.Equal(t, StateNotOfficer, h.svc.Status().State)
 	require.NotEmpty(t, h.keys.get())
+}
+
+func TestUploadedTimes(t *testing.T) {
+	t.Parallel()
+	install := testInstall(t)
+	h := newHarness(t, install)
+	ctx := context.Background()
+	require.NoError(t, os.MkdirAll(filepath.Dir(savedPath(install, "ACCOUNT2")), 0o755))
+	pathA, pathB := savedPath(install, "ACCOUNT1"), savedPath(install, "ACCOUNT2")
+	g := guildSample()
+	g.Roster = g.Roster[:2] // this guild's only
+	writeSavedGuild(t, pathA, g, award("uid-1", 1))
+	writeSaved(t, pathB, award("uid-2", 2))
+	tA, tB := time.Unix(1796413600, 0), time.Unix(1796413700, 0)
+	require.NoError(t, os.Chtimes(pathA, tA, tA))
+	require.NoError(t, os.Chtimes(pathB, tB, tB))
+	modTime := func(path string) int64 {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		return info.ModTime().Unix()
+	}
+	lootSync := func() string {
+		content, err := os.ReadFile(LootSyncPath(install))
+		require.NoError(t, err)
+		return string(content)
+	}
+	render := func(f Features, up Uploaded) string {
+		content, sum := RenderLootSync(h.site.srv.URL, &h.site.sync, f, up)
+		require.Equal(t, sum, fileSHA(content))
+		return string(content)
+	}
+
+	// Everything goes up. Awards: the newest file of both accounts; the
+	// guild parts: the one file that has them.
+	h.svc.Sync(ctx)
+	want := Uploaded{Awards: tB.Unix(), Roster: tA.Unix(), Bank: tA.Unix(), Calendar: tA.Unix()}
+	require.Equal(t, render(AllFeatures(), want), lootSync(), "LootSync.lua is rewritten after the uploads")
+	require.Contains(t, lootSync(), "\tuploaded = { awards = 1796413700, roster = 1796413600, bank = 1796413600, calendar = 1796413600 },\n")
+	require.Equal(t, 1, h.site.count(func(f *fakeSite) int { return f.syncCalls }), "from the answer it already has")
+	require.Equal(t, map[string]int64{"awards": tB.Unix(), "roster": tA.Unix(), "bank": tA.Unix(), "calendar": tA.Unix()},
+		h.st.Get().CRLootUploaded)
+
+	// A new award the site does not take yet: the times stay.
+	writeSaved(t, pathB, award("uid-2", 2), award("uid-3", 3))
+	h.site.set(func(f *fakeSite) { f.awardStatus = http.StatusBadGateway })
+	h.svc.Sync(ctx)
+	require.Equal(t, render(AllFeatures(), want), lootSync())
+
+	// Taken: the awards time moves to that file's, written from the cached
+	// answer (the site said 304).
+	h.site.set(func(f *fakeSite) { f.awardStatus = 0 })
+	h.svc.Sync(ctx)
+	want.Awards = modTime(pathB)
+	require.Greater(t, want.Awards, tB.Unix())
+	require.Equal(t, render(AllFeatures(), want), lootSync())
+	require.Equal(t, 2, h.site.count(func(f *fakeSite) int { return f.conditional }))
+
+	// A roster change the site refuses (another guild) holds the roster time
+	// back; the file's other parts move on, the awards keep the newer time.
+	g.Roster = append(g.Roster, RosterEvent{UID: "r-x", Kind: "join", Name: "Чужой", Guild: "Other Guild", At: 1796414000})
+	writeSavedGuild(t, pathA, g, award("uid-1", 1))
+	h.svc.Sync(ctx)
+	want.Bank, want.Calendar = modTime(pathA), modTime(pathA)
+	require.Greater(t, want.Bank, tA.Unix())
+	require.Less(t, want.Bank, want.Awards)
+	require.Equal(t, render(AllFeatures(), want), lootSync())
+
+	// Switched off, a part is 0 in the file; its time is kept for when it is on again.
+	noRoster := Features{Loot: true, Bank: true, Calendar: true, Events: true}
+	h.setFeatures(noRoster)
+	h.svc.Sync(ctx)
+	require.Equal(t, render(noRoster, want), lootSync())
+	require.Contains(t, lootSync(), fmt.Sprintf("\tuploaded = { awards = %d, roster = 0, bank = %d, calendar = %d },\n",
+		want.Awards, want.Bank, want.Calendar))
+	require.Equal(t, tA.Unix(), h.st.Get().CRLootUploaded["roster"])
+
+	// A restart keeps the times.
+	h.setFeatures(AllFeatures())
+	restarted := h.newService()
+	restarted.Sync(ctx)
+	require.Equal(t, render(AllFeatures(), want), lootSync())
+}
+
+func TestStoreLedgerUploaded(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+	l := StoreLedger{Store: st}
+	require.Equal(t, Uploaded{}, l.LoadUploaded("https://a"))
+	require.NoError(t, l.Save("https://a", map[string]string{"uid": "fp"}))
+	require.NoError(t, l.SaveUploaded("https://a", Uploaded{Awards: 1, Bank: 3}))
+	require.Equal(t, Uploaded{Awards: 1, Bank: 3}, l.LoadUploaded("https://a"))
+	require.Equal(t, map[string]string{"uid": "fp"}, l.Load("https://a"), "kept next to the fingerprints")
+	require.Equal(t, Uploaded{}, l.LoadUploaded("https://b"), "another site's")
+
+	// Another site's ledger replaces both.
+	require.NoError(t, l.Save("https://b", map[string]string{}))
+	require.Equal(t, Uploaded{}, l.LoadUploaded("https://b"))
+	require.NoError(t, l.SaveUploaded("https://a", Uploaded{Roster: 2}))
+	require.Empty(t, l.Load("https://a"), "b's fingerprints are not a's")
+	require.Equal(t, Uploaded{Roster: 2}, l.LoadUploaded("https://a"))
 }
