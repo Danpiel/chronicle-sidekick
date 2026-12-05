@@ -24,11 +24,26 @@ const shaPrefix = "-- sha256:"
 
 // SyncResponse is the answer of GET /api/loot/sync.
 type SyncResponse struct {
-	Version   int64  `json:"version"`
-	Site      string `json:"site"`
-	Guild     string `json:"guild"`
-	Generated int64  `json:"generated"`
-	Raids     []Raid `json:"raids"`
+	Version   int64   `json:"version"`
+	Site      string  `json:"site"`
+	Guild     string  `json:"guild"`
+	Generated int64   `json:"generated"`
+	Raids     []Raid  `json:"raids"`
+	Events    []Event `json:"events"`
+}
+
+// Event is one of the guild's upcoming site events (docs/cr-guild-sync.md).
+type Event struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Starts   int64  `json:"starts"`
+	Kind     string `json:"kind"`
+	ZoneName string `json:"zoneName"`
+	Signups  int64  `json:"signups"`
+	URL      string `json:"url"`
+	// Calendar reports whether the in-game calendar the site last received
+	// has a matching event.
+	Calendar bool `json:"calendar"`
 }
 
 // Raid is one raid the site offers for reserves.
@@ -98,22 +113,61 @@ func normalizedRaids(raids []Raid) []Raid {
 	return out
 }
 
-// RaidsSHA256 is the hex SHA-256 of the canonical raids JSON: the raids as
-// compact JSON in the contract's field order, object keys of items sorted,
-// absent lists as [] and {}, and no HTML escaping.
-func RaidsSHA256(raids []Raid) string {
+func normalizedEvents(events []Event) []Event {
+	if events == nil {
+		return []Event{}
+	}
+	return events
+}
+
+// canonicalJSON is compact JSON without HTML escaping.
+func canonicalJSON(v any) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(normalizedRaids(raids)) // plain structs always encode
-	sum := sha256.Sum256(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+	_ = enc.Encode(v) // plain structs always encode
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
 
-// RenderLootSync returns LootSync.lua for a sync answer from server, and the
-// hash written on its sha256 line.
-func RenderLootSync(server string, sync *SyncResponse) ([]byte, string) {
-	sum := RaidsSHA256(sync.Raids)
+// LootSyncSHA256 is the hex SHA-256 of the canonical JSON of what a
+// LootSync.lua holds: {"raids":[…],"events":[…],"features":{…}} compact, in
+// the contracts' field order, object keys of items sorted, absent lists as []
+// and {}, and no HTML escaping. raids and events are those written, so empty
+// for a switched-off feature.
+func LootSyncSHA256(raids []Raid, events []Event, f Features) string {
+	return sha256Hex(canonicalJSON(struct {
+		Raids    []Raid   `json:"raids"`
+		Events   []Event  `json:"events"`
+		Features Features `json:"features"`
+	}{normalizedRaids(raids), normalizedEvents(events), f}))
+}
+
+// partSHA256 hashes one list of the file, to tell which part changed.
+func partSHA256(v any) string { return sha256Hex(canonicalJSON(v)) }
+
+// lootSyncParts are the raids and events a LootSync.lua gets with f.
+func lootSyncParts(sync *SyncResponse, f Features) ([]Raid, []Event) {
+	raids, events := []Raid{}, []Event{}
+	if f.Loot {
+		raids = normalizedRaids(sync.Raids)
+	}
+	if f.Events {
+		events = normalizedEvents(sync.Events)
+	}
+	return raids, events
+}
+
+// RenderLootSync returns LootSync.lua for a sync answer from server with the
+// switches f, and the hash written on its sha256 line. A switched-off loot
+// writes raids = {}, switched-off events events = {}.
+func RenderLootSync(server string, sync *SyncResponse, f Features) ([]byte, string) {
+	raids, events := lootSyncParts(sync, f)
+	sum := LootSyncSHA256(raids, events, f)
 	var b strings.Builder
 	b.WriteString("-- Chronicle Sidekick: Chain Reaction loot from " + commentText(server) + ". Do not edit: Sidekick rewrites it.\n")
 	b.WriteString(shaPrefix + sum + "\n")
@@ -122,12 +176,25 @@ func RenderLootSync(server string, sync *SyncResponse) ([]byte, string) {
 	fmt.Fprintf(&b, "\tsite = %s,\n", luaString(sync.Site))
 	fmt.Fprintf(&b, "\tguild = %s,\n", luaString(sync.Guild))
 	fmt.Fprintf(&b, "\tgenerated = %d,\n", sync.Generated)
-	if len(sync.Raids) == 0 {
+	fmt.Fprintf(&b, "\tfeatures = { loot = %t, roster = %t, bank = %t, calendar = %t, events = %t },\n",
+		f.Loot, f.Roster, f.Bank, f.Calendar, f.Events)
+	if len(raids) == 0 {
 		b.WriteString("\traids = {},\n")
 	} else {
 		b.WriteString("\traids = {\n")
-		for _, r := range normalizedRaids(sync.Raids) {
+		for _, r := range raids {
 			writeRaid(&b, r)
+		}
+		b.WriteString("\t},\n")
+	}
+	if len(events) == 0 {
+		b.WriteString("\tevents = {},\n")
+	} else {
+		b.WriteString("\tevents = {\n")
+		for _, e := range events {
+			fmt.Fprintf(&b, "\t\t{ id = %s, title = %s, starts = %d, kind = %s, zoneName = %s,\n",
+				luaString(e.ID), luaString(e.Title), e.Starts, luaString(e.Kind), luaString(e.ZoneName))
+			fmt.Fprintf(&b, "\t\t  signups = %d, url = %s, calendar = %t },\n", e.Signups, luaString(e.URL), e.Calendar)
 		}
 		b.WriteString("\t},\n")
 	}

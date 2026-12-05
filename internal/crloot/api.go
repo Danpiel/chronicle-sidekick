@@ -175,30 +175,113 @@ func (c *api) sync(ctx context.Context, etag string) (out *SyncResponse, newETag
 	return out, resp.Header.Get("ETag"), false, nil
 }
 
+// postJSON posts body as JSON and decodes a 200 answer into out.
+func (c *api) postJSON(ctx context.Context, path string, body, out any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	header := http.Header{}
+	header.Set("Content-Type", "application/json")
+	resp, answer, err := c.do(ctx, http.MethodPost, path, data, header)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return statusError(resp, answer)
+	}
+	if err := json.Unmarshal(answer, out); err != nil {
+		return fmt.Errorf("%w: %v", errBadResponse, err)
+	}
+	return nil
+}
+
 func (c *api) postAwards(ctx context.Context, awards []Award) ([]Result, error) {
 	if len(awards) > MaxAwardsPerRequest {
 		return nil, fmt.Errorf("cr loot: %d awards in one request", len(awards))
 	}
-	body, err := json.Marshal(struct {
+	var out struct {
+		Results []Result `json:"results"`
+	}
+	err := c.postJSON(ctx, "/api/loot/awards", struct {
 		Awards []Award `json:"awards"`
-	}{awards})
-	if err != nil {
-		return nil, err
+	}{awards}, &out)
+	return out.Results, err
+}
+
+// errWrongGuild reports the site's 422 wrong_guild: the request's guild is
+// not the site's.
+func errWrongGuild(err error) bool {
+	var httpErr *HTTPError
+	return errors.As(err, &httpErr) && httpErr.Code == "wrong_guild"
+}
+
+// guildFinal reports whether the site answered for good for one roster event
+// or bank log entry.
+func guildFinal(status string) bool {
+	switch status {
+	case "added", "merged", "exists", "updated", "rejected":
+		return true
 	}
-	header := http.Header{}
-	header.Set("Content-Type", "application/json")
-	resp, data, err := c.do(ctx, http.MethodPost, "/api/loot/awards", body, header)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, statusError(resp, data)
+	return false
+}
+
+type rosterRequest struct {
+	Guild  string        `json:"guild"`
+	Events []RosterEvent `json:"events"`
+}
+
+func (c *api) postRoster(ctx context.Context, req rosterRequest) ([]Result, error) {
+	if len(req.Events) > MaxGuildEntriesPerRequest {
+		return nil, fmt.Errorf("cr guild: %d roster events in one request", len(req.Events))
 	}
 	var out struct {
 		Results []Result `json:"results"`
 	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("%w: %v", errBadResponse, err)
+	err := c.postJSON(ctx, "/api/guild/roster", req, &out)
+	return out.Results, err
+}
+
+type bankRequest struct {
+	Guild string         `json:"guild"`
+	At    int64          `json:"at"`
+	Money int64          `json:"money"`
+	Tabs  []BankTab      `json:"tabs"`
+	Log   []BankLogEntry `json:"log"`
+}
+
+type bankAnswer struct {
+	Tabs    string   `json:"tabs"`
+	Results []Result `json:"results"`
+}
+
+func (c *api) postBank(ctx context.Context, req bankRequest) (bankAnswer, error) {
+	if len(req.Log) > MaxGuildEntriesPerRequest {
+		return bankAnswer{}, fmt.Errorf("cr guild: %d bank log entries in one request", len(req.Log))
 	}
-	return out.Results, nil
+	var out bankAnswer
+	err := c.postJSON(ctx, "/api/guild/bank", req, &out)
+	return out, err
+}
+
+type calendarRequest struct {
+	Guild  string          `json:"guild"`
+	At     int64           `json:"at"`
+	From   int64           `json:"from"`
+	To     int64           `json:"to"`
+	Events []CalendarEvent `json:"events"`
+}
+
+type calendarAnswer struct {
+	Status string `json:"status"`
+	Events int    `json:"events"`
+}
+
+func (c *api) postCalendar(ctx context.Context, req calendarRequest) (calendarAnswer, error) {
+	if len(req.Events) > MaxGuildEntriesPerRequest {
+		return calendarAnswer{}, fmt.Errorf("cr guild: %d calendar events in one request", len(req.Events))
+	}
+	var out calendarAnswer
+	err := c.postJSON(ctx, "/api/guild/calendar", req, &out)
+	return out, err
 }

@@ -54,22 +54,14 @@ var errNoDB = errors.New(dbGlobal + " not found")
 // Every other key, collections included, is ignored. Awards without a Uid are
 // skipped.
 func AwardsFromSavedVariables(src []byte) ([]Award, error) {
-	globals, err := DecodeSavedVariables(src)
-	if err != nil {
-		return nil, err
-	}
-	db, ok := globals[dbGlobal].(*Table)
-	if !ok {
-		return nil, errNoDB
-	}
+	awards, _, err := decodeSaved(src)
+	return awards, err
+}
+
+func awardsFromDB(db *Table) []Award {
 	loot, _ := db.Get("loot").(*Table)
-	list, _ := loot.Get("Awards").(*Table)
 	var out []Award
-	for _, v := range list.Values() {
-		t, ok := v.(*Table)
-		if !ok {
-			continue
-		}
+	for _, t := range tableList(loot.Get("Awards")) {
 		a := Award{
 			UID:      luaText(t.Get("Uid")),
 			Raid:     luaInt(t.Get("Raid")),
@@ -90,7 +82,7 @@ func AwardsFromSavedVariables(src []byte) ([]Award, error) {
 		}
 		out = append(out, a)
 	}
-	return out, nil
+	return out
 }
 
 func luaText(v any) string {
@@ -117,12 +109,13 @@ func luaInt(v any) int64 {
 	return 0
 }
 
-// savedFile caches the awards of one SavedVariables file by its size and time.
+// savedFile caches the data of one SavedVariables file by its size and time.
 type savedFile struct {
 	size    int64
 	modTime time.Time
 	awards  []Award
-	ok      bool   // the cached awards are from the current size and time
+	guild   GuildData
+	ok      bool   // the cached data is from the current size and time
 	failed  string // the size/time whose read failure was logged
 }
 

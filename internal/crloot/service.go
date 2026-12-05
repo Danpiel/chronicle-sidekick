@@ -1,8 +1,12 @@
-// Package crloot carries Chain Reaction raid loot between the guild site
+// Package crloot carries Chain Reaction guild data between the guild site
 // (cr.danpiel.net) and the ChronicleCompanionForever addon: the site's
-// reserves go into the addon's LootSync.lua, and the awards the addon saves
-// go back to the site. It has its own sign-in, separate from Chronicle's.
-// The contract is docs/cr-loot-sync.md.
+// reserves and upcoming events go into the addon's LootSync.lua, and the loot
+// awards, roster changes, guild bank and guild calendar the addon saves go
+// back to the site. It has its own sign-in, separate from Chronicle's. The
+// contracts are docs/cr-loot-sync.md and docs/cr-guild-sync.md.
+//
+// Every text it hands to the UI is machine-readable English (State, Reason*,
+// Note*, Notice kinds); the UI words it in its own language.
 package crloot
 
 import (
@@ -17,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +32,6 @@ const DefaultServer = "https://cr.danpiel.net"
 
 // DefaultInterval is how often Sidekick syncs while connected.
 const DefaultInterval = time.Minute
-
-const notifyTitle = "Chain Reaction"
 
 // NormalizeServer checks a site URL and drops its trailing slash. Empty means
 // DefaultServer.
@@ -63,94 +66,45 @@ type Keychain struct {
 	Delete func() error
 }
 
-// Ledger persists, per award uid, the fingerprint of the version the site
-// last answered for, so restarts do not resend.
+// Ledger persists what the site last answered for, so restarts do not resend:
+// per loot award uid the award's fingerprint, and, under keys starting with
+// "guild:", the guild data (roster and bank log fingerprints, the At of the
+// last bank and calendar per guild).
 type Ledger interface {
 	Load(server string) map[string]string
 	Save(server string, sent map[string]string) error
 }
 
-// State is the connection's state in the tray.
-type State int
-
+// Ledger keys of the guild data. Award uids never start with "guild:".
 const (
-	StateDisconnected State = iota
-	StatePairing
-	StateConnected
-	StateNotOfficer
-	StateError
+	guildKeyPrefix    = "guild:"
+	rosterKeyPrefix   = guildKeyPrefix + "roster:"
+	bankLogKeyPrefix  = guildKeyPrefix + "banklog:"
+	bankKeyPrefix     = guildKeyPrefix + "bank:"
+	calendarKeyPrefix = guildKeyPrefix + "calendar:"
 )
-
-// Status is what the tray shows.
-type Status struct {
-	State     State
-	Name      string
-	LastSync  time.Time
-	Raids     int
-	HaveRaids bool
-	// Code is the user code while pairing.
-	Code string
-	// Message is the error in StateError, or the outcome of the last pairing
-	// while disconnected.
-	Message string
-}
-
-// Connected reports whether a sign-in is in use (whatever its last result).
-func (s Status) Connected() bool {
-	return s.State == StateConnected || s.State == StateNotOfficer || s.State == StateError
-}
-
-// Label is the tray's status line.
-func (s Status) Label() string {
-	switch s.State {
-	case StatePairing:
-		if s.Code == "" {
-			return "Подключение: жду код…"
-		}
-		return "Код " + s.Code + ": подтвердите в браузере…"
-	case StateConnected:
-		label := "Подключено"
-		if s.Name != "" {
-			label += ": " + s.Name
-		}
-		if !s.LastSync.IsZero() {
-			label += " · синхр. " + s.LastSync.Format("15:04")
-		}
-		if s.HaveRaids {
-			label += fmt.Sprintf(" · рейдов: %d", s.Raids)
-		}
-		return label
-	case StateNotOfficer:
-		if s.Name != "" {
-			return "Не офицер: " + s.Name
-		}
-		return "Не офицер"
-	case StateError:
-		return "Ошибка: " + s.Message
-	}
-	if s.Message != "" {
-		return s.Message
-	}
-	return "Не подключено"
-}
 
 // Config wires a Service.
 type Config struct {
 	// Server is the normalized site URL (NormalizeServer).
 	Server   string
 	Keychain Keychain
-	// Ledger persists award fingerprints; nil keeps them in memory only.
+	// Ledger persists what was sent; nil keeps it in memory only.
 	Ledger Ledger
 	// Installs lists the configured WoW Forever folders.
-	Installs   func() []string
+	Installs func() []string
+	// Features returns the switches, read at the start of every pass; nil
+	// means all on. Call SyncNow after changing them.
+	Features   func() Features
 	HTTP       *http.Client
 	DeviceName string
 	Version    string
 	Interval   time.Duration
-	Notify     func(title, message string)
-	OnStatus   func(Status)
-	Logger     *slog.Logger
-	Now        func() time.Time
+	// Notify shows a notification: see the Notice* kinds.
+	Notify   func(Notice)
+	OnStatus func(Status)
+	Logger   *slog.Logger
+	Now      func() time.Time
 }
 
 // Service runs the sync.
@@ -168,10 +122,13 @@ type Service struct {
 	pairMsg    string
 	state      State
 	name       string
+	guild      string
 	lastSync   time.Time
 	raids      int
 	haveRaids  bool
 	errMsg     string
+	features   Features
+	feature    map[string]FeatureStatus
 
 	// Owned by Sync, which runs one pass at a time.
 	syncMu         sync.Mutex
@@ -180,9 +137,12 @@ type Service struct {
 	last           *SyncResponse
 	content        []byte
 	sum            string
+	rendered       Features          // the switches content was rendered with
+	written        map[string]string // feature → hash of its part last written to the game
 	me             *Me
 	files          map[string]*savedFile
 	sent           map[string]string
+	wrongGuild     map[string]bool // guilds the site refused, for this sign-in
 	notifiedUpload bool
 }
 
@@ -198,7 +158,7 @@ func New(cfg Config) *Service {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 	if cfg.Notify == nil {
-		cfg.Notify = func(string, string) {}
+		cfg.Notify = func(Notice) {}
 	}
 	if cfg.OnStatus == nil {
 		cfg.OnStatus = func(Status) {}
@@ -214,8 +174,26 @@ func New(cfg Config) *Service {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	s := &Service{cfg: cfg, http: client, wake: make(chan struct{}, 1), files: map[string]*savedFile{}}
+	s.features = s.currentFeatures()
+	s.resetFeatureStatus()
 	s.loadCredentials()
 	return s
+}
+
+func (s *Service) currentFeatures() Features {
+	if s.cfg.Features == nil {
+		return AllFeatures()
+	}
+	return s.cfg.Features()
+}
+
+// resetFeatureStatus forgets what the features did; the caller holds mu or
+// owns s.
+func (s *Service) resetFeatureStatus() {
+	s.feature = make(map[string]FeatureStatus, len(FeatureNames))
+	for _, name := range FeatureNames {
+		s.feature[name] = FeatureStatus{}
+	}
 }
 
 func (s *Service) loadCredentials() {
@@ -256,15 +234,21 @@ func (s *Service) Host() string {
 func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pairing {
-		return Status{State: StatePairing, Code: s.pairCode}
+	feature := make(map[string]FeatureStatus, len(s.feature))
+	for name, st := range s.feature {
+		feature[name] = st
 	}
-	if s.creds == nil {
-		return Status{State: StateDisconnected, Message: s.pairMsg}
+	st := Status{Features: s.features, Feature: feature}
+	switch {
+	case s.pairing:
+		st.State, st.Code = StatePairing, s.pairCode
+	case s.creds == nil:
+		st.State, st.Message = StateDisconnected, s.pairMsg
+	default:
+		st.State, st.Name, st.Guild, st.Message = s.state, s.name, s.guild, s.errMsg
+		st.LastSync, st.Raids, st.HaveRaids = s.lastSync, s.raids, s.haveRaids
 	}
-	return Status{
-		State: s.state, Name: s.name, LastSync: s.lastSync, Raids: s.raids, HaveRaids: s.haveRaids, Message: s.errMsg,
-	}
+	return st
 }
 
 func (s *Service) publish() { s.cfg.OnStatus(s.Status()) }
@@ -300,13 +284,44 @@ func (s *Service) api(creds *Credentials) *api {
 	return &api{base: s.cfg.Server, token: creds.Token, userAgent: ua, http: s.http}
 }
 
-// Sync runs one pass: who is connected, reserves in, awards out. It does
-// nothing while disconnected.
+// passResult collects what the features did in one pass, applied to the
+// status at its end.
+type passResult struct {
+	tried map[string]bool
+	errs  map[string]string
+	moves map[string]FeatureStatus
+	now   func() time.Time
+}
+
+func newPassResult(now func() time.Time) *passResult {
+	return &passResult{tried: map[string]bool{}, errs: map[string]string{}, moves: map[string]FeatureStatus{}, now: now}
+}
+
+// ok records an attempt that went fine.
+func (p *passResult) ok(feature string) { p.tried[feature] = true }
+
+// fail records a failed attempt; the first problem of a pass is kept.
+func (p *passResult) fail(feature, reason string) {
+	p.tried[feature] = true
+	if p.errs[feature] == "" {
+		p.errs[feature] = reason
+	}
+}
+
+// moved records data that moved for a feature.
+func (p *passResult) moved(feature string, count int, note string) {
+	p.moves[feature] = FeatureStatus{At: p.now(), Count: count, Note: note}
+}
+
+// Sync runs one pass: who is connected, reserves and events in, awards and
+// guild data out. It does nothing while disconnected.
 func (s *Service) Sync(ctx context.Context) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	features := s.currentFeatures()
 	s.mu.Lock()
 	creds, gen := s.creds, s.gen
+	s.features = features
 	s.mu.Unlock()
 	if creds == nil {
 		s.publish()
@@ -315,15 +330,21 @@ func (s *Service) Sync(ctx context.Context) {
 	if gen != s.syncGen {
 		s.syncGen = gen
 		s.etag, s.last, s.content, s.sum, s.me = "", nil, nil, "", nil
+		s.written, s.wrongGuild = nil, nil
 	}
-	err := s.pass(ctx, s.api(creds))
+	pr := newPassResult(s.cfg.Now)
+	err := s.pass(ctx, s.api(creds), features, pr)
 	if ctx.Err() != nil {
 		return
 	}
-	s.finish(creds, err)
+	s.finish(creds, err, features, pr)
 }
 
-func (s *Service) pass(ctx context.Context, c *api) error {
+func authError(err error) bool {
+	return errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden)
+}
+
+func (s *Service) pass(ctx context.Context, c *api, f Features, pr *passResult) error {
 	// Who is connected: once per sign-in, and on every pass while the site
 	// says they are not an officer, so a promotion is picked up.
 	if s.me == nil || !s.me.Officer {
@@ -336,26 +357,54 @@ func (s *Service) pass(ctx context.Context, c *api) error {
 			return ErrForbidden
 		}
 	}
-	first := s.syncReserves(ctx, c)
-	if errors.Is(first, ErrUnauthorized) || errors.Is(first, ErrForbidden) {
+	first := s.syncReserves(ctx, c, f, pr)
+	if authError(first) {
 		return first
 	}
-	if err := s.syncAwards(ctx, c); err != nil && (first == nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden)) {
-		return err
+	var scan savedScan
+	if f.Loot || f.Roster || f.Bank || f.Calendar {
+		scan = s.scanSaved()
+	}
+	if f.Loot {
+		if err := s.syncAwards(ctx, c, scan, pr); err != nil && (first == nil || authError(err)) {
+			first = err
+		}
+		if authError(first) {
+			return first
+		}
+	}
+	if err := s.syncGuild(ctx, c, f, scan, pr); err != nil {
+		return err // 401 or 403
 	}
 	return first
 }
 
 // finish turns a pass's error into the status.
-func (s *Service) finish(creds *Credentials, err error) {
+func (s *Service) finish(creds *Credentials, err error, f Features, pr *passResult) {
+	revoked := false
 	s.mu.Lock()
 	if s.creds != creds { // disconnected or reconnected meanwhile
 		s.mu.Unlock()
 		s.publish()
 		return
 	}
-	if s.me != nil && s.me.Name != "" {
-		s.name = s.me.Name
+	if s.me != nil {
+		if s.me.Name != "" {
+			s.name = s.me.Name
+		}
+		s.guild = s.me.Guild
+	}
+	for _, name := range FeatureNames {
+		st := s.feature[name]
+		if m, ok := pr.moves[name]; ok {
+			st.At, st.Count, st.Note = m.At, m.Count, m.Note
+		}
+		if !f.On(name) {
+			st.Err = ""
+		} else if pr.tried[name] {
+			st.Err = pr.errs[name]
+		}
+		s.feature[name] = st
 	}
 	switch {
 	case err == nil:
@@ -369,14 +418,19 @@ func (s *Service) finish(creds *Credentials, err error) {
 		}
 		s.creds = nil
 		s.gen++
-		s.pairMsg = "Не подключено: вход отозван на сайте"
+		s.pairMsg = ReasonRevoked
+		s.resetFeatureStatus()
+		revoked = true
 	case errors.Is(err, ErrForbidden):
 		s.state, s.errMsg = StateNotOfficer, ""
 	default:
 		s.cfg.Logger.Warn("loot sync", "err", err)
-		s.state, s.errMsg = StateError, s.errorLabel(err)
+		s.state, s.errMsg = StateError, s.reason(err)
 	}
 	s.mu.Unlock()
+	if revoked {
+		s.cfg.Notify(Notice{Kind: NoticeSigninRevoked, Detail: s.Host()})
+	}
 	s.publish()
 }
 
@@ -386,56 +440,103 @@ type writeError struct{ err error }
 func (e *writeError) Error() string { return "write LootSync.lua: " + e.err.Error() }
 func (e *writeError) Unwrap() error { return e.err }
 
-func (s *Service) errorLabel(err error) string {
+// reason is the Reason* of an error.
+func (s *Service) reason(err error) string {
 	var httpErr *HTTPError
 	var wErr *writeError
 	var netErr net.Error
 	var urlErr *url.Error
 	switch {
 	case errors.As(err, &wErr):
-		return "не удалось записать " + LootSyncFile
+		return ReasonWrite
 	case errors.As(err, &httpErr):
-		return fmt.Sprintf("%s ответил %d", s.Host(), httpErr.Status)
+		return ReasonHTTP + ":" + strconv.Itoa(httpErr.Status)
 	case errors.Is(err, errBadResponse):
-		return "непонятный ответ " + s.Host()
+		return ReasonBadResponse
 	case errors.As(err, &netErr), errors.As(err, &urlErr):
-		return "нет связи с " + s.Host()
+		return ReasonOffline
 	}
-	return "подробности в журнале"
+	return ReasonOther
 }
 
-func (s *Service) syncReserves(ctx context.Context, c *api) error {
+func (s *Service) syncReserves(ctx context.Context, c *api, f Features, pr *passResult) error {
 	etag := s.etag
 	if s.last == nil {
 		etag = ""
 	}
 	out, newETag, notModified, err := c.sync(ctx, etag)
 	if err != nil {
-		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrForbidden) {
+		if authError(err) {
 			return err
 		}
 		// Keep the files current with the last answer: an addon update puts
-		// its stub back.
-		if s.content != nil {
-			_ = s.writeFiles()
+		// its stub back, and the switches may have changed.
+		if s.last != nil {
+			s.render(f)
+			_ = s.write(f, pr)
 		}
 		return err
 	}
 	if !notModified {
-		s.last, s.etag = out, newETag
-		s.content, s.sum = RenderLootSync(s.cfg.Server, out)
+		s.last, s.etag, s.content = out, newETag, nil
 	} else if s.last == nil {
 		return fmt.Errorf("%w: 304 to an unconditional request", errBadResponse)
 	}
+	s.render(f)
+	raids, _ := lootSyncParts(s.last, f)
 	s.mu.Lock()
-	s.lastSync, s.raids, s.haveRaids = s.cfg.Now(), len(s.last.Raids), true
+	s.lastSync, s.raids, s.haveRaids = s.cfg.Now(), len(raids), true
 	s.mu.Unlock()
-	return s.writeFiles()
+	return s.write(f, pr)
+}
+
+// render renders the last answer when it or the switches changed.
+func (s *Service) render(f Features) {
+	if s.content == nil || s.rendered != f {
+		s.content, s.sum = RenderLootSync(s.cfg.Server, s.last, f)
+		s.rendered = f
+	}
+}
+
+// write puts the last answer into every install with the addon and records,
+// for loot and events, what moved into the game.
+func (s *Service) write(f Features, pr *passResult) error {
+	current, err := s.writeFiles()
+	for _, name := range []string{FeatureLoot, FeatureEvents} {
+		if !f.On(name) {
+			continue
+		}
+		if err != nil {
+			pr.fail(name, ReasonWrite)
+		} else {
+			pr.ok(name)
+		}
+	}
+	if current == 0 {
+		return err
+	}
+	if s.written == nil {
+		s.written = map[string]string{}
+	}
+	raids, events := lootSyncParts(s.last, f)
+	for _, part := range []struct {
+		name, sum, note string
+		count           int
+	}{
+		{FeatureLoot, partSHA256(raids), NoteRaidsWritten, len(raids)},
+		{FeatureEvents, partSHA256(events), NoteEventsWritten, len(events)},
+	} {
+		if f.On(part.name) && s.written[part.name] != part.sum {
+			s.written[part.name] = part.sum
+			pr.moved(part.name, part.count, part.note)
+		}
+	}
+	return err
 }
 
 // writeFiles puts the last answer into every Forever install with the addon.
-func (s *Service) writeFiles() error {
-	var first error
+// current counts the installs whose file now holds it.
+func (s *Service) writeFiles() (current int, first error) {
 	for _, dir := range s.cfg.Installs() {
 		written, err := WriteLootSync(dir, s.content, s.sum)
 		if err != nil {
@@ -446,22 +547,25 @@ func (s *Service) writeFiles() error {
 			continue
 		}
 		if written {
-			s.cfg.Logger.Info("wrote LootSync.lua", "path", LootSyncPath(dir), "raids", len(s.last.Raids), "sha256", s.sum)
+			s.cfg.Logger.Info("wrote LootSync.lua", "path", LootSyncPath(dir), "sha256", s.sum)
+		}
+		if info, err := os.Stat(filepath.Dir(LootSyncPath(dir))); err == nil && info.IsDir() {
+			current++
 		}
 	}
-	return first
+	return current, first
 }
 
-// scanAwards reads the SavedVariables files whose size or time changed and
-// merges every file's awards. complete is false when a file could not be read.
-func (s *Service) scanAwards() (awards map[string]Award, complete bool) {
-	complete = true
+// scanSaved reads the SavedVariables files whose size or time changed and
+// merges every file's data.
+func (s *Service) scanSaved() savedScan {
+	complete := true
 	seen := map[string]bool{}
 	for _, dir := range s.cfg.Installs() {
 		paths, ok := savedVariablesPaths(dir)
 		if !ok {
 			complete = false
-			// Keep the cached awards of a folder that cannot be listed now.
+			// Keep the cached data of a folder that cannot be listed now.
 			prefix := filepath.Join(dir, "WTF", "Account") + string(filepath.Separator)
 			for path := range s.files {
 				if strings.HasPrefix(path, prefix) {
@@ -481,11 +585,13 @@ func (s *Service) scanAwards() (awards map[string]Award, complete bool) {
 			delete(s.files, path)
 		}
 	}
-	return mergeAwards(s.files), complete
+	scan := mergeSaved(s.files)
+	scan.ran, scan.complete = true, complete
+	return scan
 }
 
-// readSaved refreshes one file's cached awards. A file that cannot be read or
-// decoded (WoW may be writing it) keeps its last awards and is read again on
+// readSaved refreshes one file's cached data. A file that cannot be read or
+// decoded (WoW may be writing it) keeps its last data and is read again on
 // the next pass.
 func (s *Service) readSaved(path string) bool {
 	f := s.files[path]
@@ -503,19 +609,21 @@ func (s *Service) readSaved(path string) bool {
 	}
 	body, err := os.ReadFile(path)
 	var awards []Award
+	var guild GuildData
 	if err == nil {
-		awards, err = AwardsFromSavedVariables(body)
+		awards, guild, err = decodeSaved(body)
 	}
 	if err != nil {
 		f.ok = false
 		if sig := fmt.Sprintf("%d/%d", info.Size(), info.ModTime().UnixNano()); f.failed != sig {
 			f.failed = sig
-			s.cfg.Logger.Warn("read loot awards; retrying on the next sync", "path", path, "err", err)
+			s.cfg.Logger.Warn("read addon SavedVariables; retrying on the next sync", "path", path, "err", err)
 		}
 		return false
 	}
-	*f = savedFile{size: info.Size(), modTime: info.ModTime(), awards: awards, ok: true}
-	s.cfg.Logger.Info("read loot awards", "path", path, "awards", len(awards))
+	*f = savedFile{size: info.Size(), modTime: info.ModTime(), awards: awards, guild: guild, ok: true}
+	s.cfg.Logger.Info("read addon SavedVariables", "path", path, "awards", len(awards),
+		"roster", len(guild.Roster), "bank_log", len(guild.BankLog), "bank", guild.Bank != nil, "calendar", guild.Calendar != nil)
 	return true
 }
 
@@ -536,18 +644,21 @@ func (s *Service) saveSent() {
 		return
 	}
 	if err := s.cfg.Ledger.Save(s.cfg.Server, s.sent); err != nil {
-		s.cfg.Logger.Error("save loot award fingerprints", "err", err)
+		s.cfg.Logger.Error("save the loot sync ledger", "err", err)
 	}
 }
 
 // syncAwards uploads the awards whose uid is new or whose fingerprint differs
 // from the version the site last answered for.
-func (s *Service) syncAwards(ctx context.Context, c *api) error {
-	awards, complete := s.scanAwards()
+func (s *Service) syncAwards(ctx context.Context, c *api, scan savedScan, pr *passResult) error {
+	awards := scan.awards
 	sent := s.loadSent()
 	dirty := false
-	if complete { // forget uids no file has any more
+	if scan.complete { // forget uids no file has any more
 		for uid := range sent {
+			if strings.HasPrefix(uid, guildKeyPrefix) {
+				continue
+			}
 			if _, ok := awards[uid]; !ok {
 				delete(sent, uid)
 				dirty = true
@@ -574,8 +685,10 @@ func (s *Service) syncAwards(ctx context.Context, c *api) error {
 		pending = pending[len(batch):]
 		var results []Result
 		if results, err = c.postAwards(ctx, batch); err != nil {
+			pr.fail(FeatureLoot, s.reason(err))
 			break
 		}
+		pr.ok(FeatureLoot)
 		byUID := make(map[string]Result, len(results))
 		for i, r := range results {
 			if r.UID == "" && i < len(batch) {
@@ -607,20 +720,320 @@ func (s *Service) syncAwards(ctx context.Context, c *api) error {
 		s.saveSent()
 	}
 	if uploaded > 0 {
+		pr.moved(FeatureLoot, uploaded, NoteAwardsUploaded)
 		s.cfg.Logger.Info("uploaded loot awards", "accepted", uploaded, "rejected", rejected)
 		if !s.notifiedUpload {
 			s.notifiedUpload = true
-			s.cfg.Notify(notifyTitle, fmt.Sprintf("Лут загружен на сайт: %d", uploaded))
+			s.cfg.Notify(Notice{Kind: NoticeAwardsUploaded, Count: uploaded})
 		}
 	}
 	if rejected > 0 {
-		message := fmt.Sprintf("Сайт не принял награды: %d.", rejected)
-		if reason != "" {
-			message += " " + reason
-		}
-		s.cfg.Notify(notifyTitle, message+" Подробности в журнале Sidekick.")
+		s.cfg.Notify(Notice{Kind: NoticeAwardsRejected, Count: rejected, Detail: reason})
 	}
 	return err
+}
+
+// ledgerEntry is one roster event or bank log entry of an upload.
+type ledgerEntry struct{ uid, key, fp string }
+
+// syncGuild uploads the roster changes, bank and calendar of the switched-on
+// features. It returns only 401 and 403, which end the pass; any other
+// failure is the feature's error.
+func (s *Service) syncGuild(ctx context.Context, c *api, f Features, scan savedScan, pr *passResult) error {
+	if !scan.ran {
+		return nil
+	}
+	sent := s.loadSent()
+	if scan.complete && forgetGuildEntries(sent, scan) {
+		s.saveSent()
+	}
+	if f.Roster {
+		if err := s.syncRoster(ctx, c, scan, sent, pr); err != nil {
+			return err
+		}
+	}
+	if f.Bank {
+		if err := s.syncBank(ctx, c, scan, sent, pr); err != nil {
+			return err
+		}
+	}
+	if f.Calendar {
+		if err := s.syncCalendar(ctx, c, scan, sent, pr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// forgetGuildEntries drops the roster events and bank log entries no file has
+// any more (the addon keeps them 60 days).
+func forgetGuildEntries(sent map[string]string, scan savedScan) bool {
+	dirty := false
+	for key := range sent {
+		var ok bool
+		switch {
+		case strings.HasPrefix(key, rosterKeyPrefix):
+			_, ok = scan.roster[strings.TrimPrefix(key, rosterKeyPrefix)]
+		case strings.HasPrefix(key, bankLogKeyPrefix):
+			_, ok = scan.bankLog[strings.TrimPrefix(key, bankLogKeyPrefix)]
+		default:
+			continue
+		}
+		if !ok {
+			delete(sent, key)
+			dirty = true
+		}
+	}
+	return dirty
+}
+
+// skipGuild reports whether a guild's data cannot go up now: no guild known,
+// or one the site refused.
+func (s *Service) skipGuild(feature, guild string, entries int, pr *passResult) bool {
+	if guild == "" {
+		s.cfg.Logger.Debug("guild data without a guild name; not uploaded", "feature", feature, "entries", entries)
+		return true
+	}
+	if s.wrongGuild[guild] {
+		pr.fail(feature, ReasonWrongGuild+":"+guild)
+		return true
+	}
+	return false
+}
+
+// guildError files a failed guild upload under its feature. It returns the
+// error only for 401 and 403.
+func (s *Service) guildError(feature, guild string, err error, pr *passResult) error {
+	if authError(err) {
+		return err
+	}
+	if errWrongGuild(err) {
+		s.cfg.Logger.Warn("the site refuses data of this guild; not sending it again until the next sign-in or start",
+			"feature", feature, "guild", guild)
+		if s.wrongGuild == nil {
+			s.wrongGuild = map[string]bool{}
+		}
+		if !s.wrongGuild[guild] {
+			s.wrongGuild[guild] = true
+			s.cfg.Notify(Notice{Kind: NoticeWrongGuild, Detail: guild})
+		}
+		pr.fail(feature, ReasonWrongGuild+":"+guild)
+		return nil
+	}
+	s.cfg.Logger.Warn("guild upload", "feature", feature, "guild", guild, "err", err)
+	pr.fail(feature, s.reason(err))
+	return nil
+}
+
+// record files the site's answers for a batch: final ones go into the
+// ledger. It returns how many the site took (rejected ones are not counted).
+func (s *Service) record(sent map[string]string, batch []ledgerEntry, results []Result, what string) int {
+	byUID := make(map[string]Result, len(results))
+	for i, r := range results {
+		if r.UID == "" && i < len(batch) {
+			r.UID = batch[i].uid // results are in order
+		}
+		byUID[r.UID] = r
+	}
+	taken := 0
+	for _, e := range batch {
+		r, ok := byUID[e.uid]
+		if !ok || !guildFinal(r.Status) {
+			continue // no final answer: send again on the next pass
+		}
+		sent[e.key] = e.fp
+		if r.Status == "rejected" {
+			s.cfg.Logger.Warn(what+" rejected", "uid", e.uid, "error", r.Error)
+			continue
+		}
+		taken++
+	}
+	s.saveSent()
+	return taken
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func ledgerAt(v string) int64 {
+	n, _ := strconv.ParseInt(v, 10, 64)
+	return n
+}
+
+// syncRoster uploads the roster events that are new or changed, per guild.
+func (s *Service) syncRoster(ctx context.Context, c *api, scan savedScan, sent map[string]string, pr *passResult) error {
+	byGuild := map[string][]RosterEvent{}
+	for uid, e := range scan.roster {
+		if sent[rosterKeyPrefix+uid] != e.Fingerprint() {
+			byGuild[e.Guild] = append(byGuild[e.Guild], e)
+		}
+	}
+	taken, tried := 0, false
+	for _, guild := range sortedKeys(byGuild) {
+		pending := byGuild[guild]
+		if s.skipGuild(FeatureRoster, guild, len(pending), pr) {
+			continue
+		}
+		sort.Slice(pending, func(i, j int) bool {
+			if pending[i].At != pending[j].At {
+				return pending[i].At < pending[j].At
+			}
+			return pending[i].UID < pending[j].UID
+		})
+		for len(pending) > 0 {
+			batch := pending[:min(len(pending), MaxGuildEntriesPerRequest)]
+			pending = pending[len(batch):]
+			results, err := c.postRoster(ctx, rosterRequest{Guild: guild, Events: batch})
+			if err != nil {
+				if err := s.guildError(FeatureRoster, guild, err, pr); err != nil {
+					return err
+				}
+				break
+			}
+			pr.ok(FeatureRoster)
+			tried = true
+			entries := make([]ledgerEntry, len(batch))
+			for i, e := range batch {
+				entries[i] = ledgerEntry{uid: e.UID, key: rosterKeyPrefix + e.UID, fp: e.Fingerprint()}
+			}
+			taken += s.record(sent, entries, results, "guild roster event")
+		}
+	}
+	if tried {
+		pr.moved(FeatureRoster, taken, NoteRosterUploaded)
+		s.cfg.Logger.Info("uploaded guild roster changes", "accepted", taken)
+	}
+	return nil
+}
+
+// syncBank uploads, per guild, the bank snapshot when it is newer than the
+// last one sent, and the log entries that are new or changed.
+func (s *Service) syncBank(ctx context.Context, c *api, scan savedScan, sent map[string]string, pr *passResult) error {
+	logs := map[string][]BankLogEntry{}
+	for uid, e := range scan.bankLog {
+		if sent[bankLogKeyPrefix+uid] != e.Fingerprint() {
+			logs[e.Guild] = append(logs[e.Guild], e)
+		}
+	}
+	guilds := map[string]bool{}
+	for guild, snap := range scan.banks {
+		if snap.At > ledgerAt(sent[bankKeyPrefix+guild]) {
+			guilds[guild] = true
+		}
+	}
+	for guild := range logs {
+		guilds[guild] = true
+	}
+	taken, tried, stale := 0, false, false
+	for _, guild := range sortedKeys(guilds) {
+		snap, pending := scan.banks[guild], logs[guild]
+		sendTabs := snap != nil && snap.At > ledgerAt(sent[bankKeyPrefix+guild])
+		if s.skipGuild(FeatureBank, guild, len(pending), pr) {
+			continue
+		}
+		sort.Slice(pending, func(i, j int) bool {
+			if pending[i].At != pending[j].At {
+				return pending[i].At < pending[j].At
+			}
+			return pending[i].UID < pending[j].UID
+		})
+		var at int64
+		if snap != nil {
+			at = snap.At
+		}
+		// The first request carries the tabs and money; further ones only
+		// log entries (no tabs, money unknown), so they change no tab.
+		for first := true; first || len(pending) > 0; first = false {
+			batch := pending[:min(len(pending), MaxGuildEntriesPerRequest)]
+			pending = pending[len(batch):]
+			req := bankRequest{Guild: guild, At: at, Money: -1, Tabs: []BankTab{}, Log: append([]BankLogEntry{}, batch...)}
+			withTabs := first && sendTabs
+			if withTabs {
+				req.Money, req.Tabs = snap.Money, append([]BankTab{}, snap.Tabs...)
+				for i := range req.Tabs {
+					if req.Tabs[i].Items == nil {
+						req.Tabs[i].Items = []BankItem{}
+					}
+				}
+			}
+			ans, err := c.postBank(ctx, req)
+			if err != nil {
+				if err := s.guildError(FeatureBank, guild, err, pr); err != nil {
+					return err
+				}
+				break
+			}
+			pr.ok(FeatureBank)
+			tried = true
+			if withTabs {
+				sent[bankKeyPrefix+guild] = strconv.FormatInt(snap.At, 10)
+				if ans.Tabs == "stale" {
+					stale = true
+				} else {
+					taken += len(req.Tabs)
+				}
+			}
+			entries := make([]ledgerEntry, len(batch))
+			for i, e := range batch {
+				entries[i] = ledgerEntry{uid: e.UID, key: bankLogKeyPrefix + e.UID, fp: e.Fingerprint()}
+			}
+			taken += s.record(sent, entries, ans.Results, "guild bank log entry")
+		}
+	}
+	if tried {
+		note := NoteBankUploaded
+		if stale {
+			note = NoteBankStale
+		}
+		pr.moved(FeatureBank, taken, note)
+		s.cfg.Logger.Info("uploaded the guild bank", "tabs_and_entries", taken, "stale", stale)
+	}
+	return nil
+}
+
+// syncCalendar uploads, per guild, the calendar read when it is newer than the
+// last one sent.
+func (s *Service) syncCalendar(ctx context.Context, c *api, scan savedScan, sent map[string]string, pr *passResult) error {
+	for _, guild := range sortedKeys(scan.calendars) {
+		cal := scan.calendars[guild]
+		if cal.At <= ledgerAt(sent[calendarKeyPrefix+guild]) {
+			continue
+		}
+		if s.skipGuild(FeatureCalendar, guild, len(cal.Events), pr) {
+			continue
+		}
+		events := append([]CalendarEvent{}, cal.Events...)
+		if len(events) > MaxGuildEntriesPerRequest {
+			// A snapshot cannot be split: keep the soonest events.
+			sort.SliceStable(events, func(i, j int) bool { return events[i].Starts < events[j].Starts })
+			s.cfg.Logger.Warn("guild calendar has more events than one upload takes; sending the soonest",
+				"events", len(events), "sent", MaxGuildEntriesPerRequest)
+			events = events[:MaxGuildEntriesPerRequest]
+		}
+		ans, err := c.postCalendar(ctx, calendarRequest{Guild: guild, At: cal.At, From: cal.From, To: cal.To, Events: events})
+		if err != nil {
+			if err := s.guildError(FeatureCalendar, guild, err, pr); err != nil {
+				return err
+			}
+			continue
+		}
+		pr.ok(FeatureCalendar)
+		sent[calendarKeyPrefix+guild] = strconv.FormatInt(cal.At, 10)
+		s.saveSent()
+		note := NoteCalendarUploaded
+		if ans.Status == "stale" {
+			note = NoteCalendarStale
+		}
+		pr.moved(FeatureCalendar, len(events), note)
+		s.cfg.Logger.Info("uploaded the guild calendar", "guild", guild, "events", len(events), "status", ans.Status)
+	}
+	return nil
 }
 
 // Connect runs the browser sign-in; open shows the approval page.
@@ -658,19 +1071,18 @@ func (s *Service) CancelConnect() {
 	}
 }
 
-// pair returns the outcome to show, or "" when connected.
+// pair returns the outcome as a Reason*, or "" when connected.
 func (s *Service) pair(ctx context.Context, open func(string)) string {
-	const canceled = "Подключение отменено"
 	host := s.Host()
 	flow := &deviceFlow{base: s.cfg.Server, http: s.http, name: s.cfg.DeviceName}
 	device, err := flow.start(ctx)
 	if ctx.Err() != nil {
-		return canceled
+		return ReasonCanceled
 	}
 	if err != nil {
 		s.cfg.Logger.Error("loot device authorization", "err", err)
-		s.cfg.Notify(notifyTitle, "Не удалось связаться с "+host+". Проверьте соединение и попробуйте снова.")
-		return "Не удалось связаться с " + host
+		s.cfg.Notify(Notice{Kind: NoticeConnectFailed, Detail: host})
+		return ReasonOffline
 	}
 	s.mu.Lock()
 	s.pairCode = device.UserCode
@@ -682,31 +1094,27 @@ func (s *Service) pair(ctx context.Context, open func(string)) string {
 
 	outcome, creds, err := flow.wait(ctx, device)
 	if outcome != Approved && ctx.Err() != nil {
-		return canceled
+		return ReasonCanceled
 	}
 	switch {
 	case outcome == Approved && err == nil:
 		if err := s.saveCredentials(creds); err != nil {
 			s.cfg.Logger.Error("save loot sign-in", "err", err)
-			s.cfg.Notify(notifyTitle, "Не удалось сохранить вход в связку ключей.")
-			return "Не удалось сохранить вход"
+			s.cfg.Notify(Notice{Kind: NoticeKeychainFailed, Detail: "save"})
+			return ReasonKeychain
 		}
-		message := "Подключено к " + host
-		if creds.Name != "" {
-			message += ": " + creds.Name
-		}
-		s.cfg.Notify(notifyTitle, message+".")
+		s.cfg.Notify(Notice{Kind: NoticeConnected, Detail: creds.Name})
 		return ""
 	case err != nil:
 		s.cfg.Logger.Warn("loot device authorization wait", "err", err)
-		s.cfg.Notify(notifyTitle, "Не удалось связаться с "+host+". Попробуйте снова.")
-		return "Не удалось связаться с " + host
+		s.cfg.Notify(Notice{Kind: NoticeConnectFailed, Detail: host})
+		return ReasonOffline
 	case outcome == Denied:
-		s.cfg.Notify(notifyTitle, "Подключение отклонено.")
-		return "Подключение отклонено"
+		s.cfg.Notify(Notice{Kind: NoticeConnectDenied})
+		return ReasonDenied
 	default:
-		s.cfg.Notify(notifyTitle, "Код подключения истёк, попробуйте снова.")
-		return "Код истёк, подключитесь снова"
+		s.cfg.Notify(Notice{Kind: NoticeConnectExpired})
+		return ReasonExpired
 	}
 }
 
@@ -724,8 +1132,9 @@ func (s *Service) saveCredentials(c *Credentials) error {
 	}
 	s.creds = c
 	s.gen++
-	s.state, s.name, s.errMsg = StateConnected, c.Name, ""
+	s.state, s.name, s.guild, s.errMsg = StateConnected, c.Name, "", ""
 	s.lastSync, s.raids, s.haveRaids = time.Time{}, 0, false
+	s.resetFeatureStatus()
 	return nil
 }
 
@@ -746,13 +1155,14 @@ func (s *Service) Disconnect(ctx context.Context) {
 		if err := s.cfg.Keychain.Delete(); err != nil {
 			s.mu.Unlock()
 			s.cfg.Logger.Error("delete loot sign-in", "err", err)
-			s.cfg.Notify(notifyTitle, "Не удалось удалить вход из связки ключей.")
+			s.cfg.Notify(Notice{Kind: NoticeKeychainFailed, Detail: "delete"})
 			return
 		}
 	}
 	s.creds = nil
 	s.gen++
 	s.pairMsg = ""
+	s.resetFeatureStatus()
 	s.mu.Unlock()
 	s.publish()
 }

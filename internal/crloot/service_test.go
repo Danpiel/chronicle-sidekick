@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,10 +36,23 @@ type fakeSite struct {
 	revokes     int
 	posts       [][]Award
 	verdict     func(Award) Result
+
+	// The guild API. Requests of another guild than guild get 422 wrong_guild.
+	guild        string
+	guildStatus  int // 0 means 200
+	rosterPosts  []rosterRequest
+	bankPosts    []bankRequest
+	calPosts     []calendarRequest
+	rawBodies    map[string][]map[string]any // by path, as sent
+	bankTabs     string                      // the bank answer's "tabs"
+	calStatus    string                      // the calendar answer's "status"
+	guildVerdict func(uid string) Result
 }
 
 func newFakeSite(t *testing.T) *fakeSite {
-	f := &fakeSite{t: t, officer: true, etag: `"v1"`}
+	f := &fakeSite{t: t, officer: true, etag: `"v1"`, guild: "Chain Reaction", bankTabs: "updated", calStatus: "updated",
+		rawBodies: map[string][]map[string]any{}}
+	f.guildVerdict = func(uid string) Result { return Result{UID: uid, Status: "added"} }
 	f.sync = SyncResponse{Version: 1, Site: "https://cr.danpiel.net", Guild: "Chain Reaction", Generated: 1764850000,
 		Raids: []Raid{{ID: 42, Title: "MC", Zone: 2717, Instance: 409, ZoneName: "Огненные Недра", Starts: 1764870000, Status: "locked", SR: 2,
 			Reserves: []Reserve{{Item: 18814, Name: "Тошка", Slug: "тошка-фамилия"}}}}}
@@ -100,6 +114,74 @@ func newFakeSite(t *testing.T) *fakeSite {
 			results[i] = f.verdict(a)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	}))
+	// guildPost decodes a guild upload into req and reports whether to answer
+	// 200; otherwise it has answered.
+	guildPost := func(w http.ResponseWriter, r *http.Request, req any, guild func() string) bool {
+		require.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(body, req))
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(body, &raw))
+		f.rawBodies[r.URL.Path] = append(f.rawBodies[r.URL.Path], raw)
+		switch {
+		case f.guildStatus != 0:
+			writeJSON(w, f.guildStatus, map[string]string{"error": "nope"})
+			return false
+		case guild() != f.guild:
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "wrong_guild", "message": "not this site's guild"})
+			return false
+		}
+		return true
+	}
+	verdicts := func(uids []string) []Result {
+		out := make([]Result, len(uids))
+		for i, uid := range uids {
+			out[i] = f.guildVerdict(uid)
+		}
+		return out
+	}
+	mux.HandleFunc("POST /api/guild/roster", auth(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var req rosterRequest
+		if !guildPost(w, r, &req, func() string { return req.Guild }) {
+			return
+		}
+		require.LessOrEqual(t, len(req.Events), MaxGuildEntriesPerRequest)
+		f.rosterPosts = append(f.rosterPosts, req)
+		var uids []string
+		for _, e := range req.Events {
+			uids = append(uids, e.UID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"results": verdicts(uids)})
+	}))
+	mux.HandleFunc("POST /api/guild/bank", auth(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var req bankRequest
+		if !guildPost(w, r, &req, func() string { return req.Guild }) {
+			return
+		}
+		require.LessOrEqual(t, len(req.Log), MaxGuildEntriesPerRequest)
+		f.bankPosts = append(f.bankPosts, req)
+		var uids []string
+		for _, e := range req.Log {
+			uids = append(uids, e.UID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tabs": f.bankTabs, "results": verdicts(uids)})
+	}))
+	mux.HandleFunc("POST /api/guild/calendar", auth(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var req calendarRequest
+		if !guildPost(w, r, &req, func() string { return req.Guild }) {
+			return
+		}
+		require.LessOrEqual(t, len(req.Events), MaxGuildEntriesPerRequest)
+		f.calPosts = append(f.calPosts, req)
+		writeJSON(w, http.StatusOK, map[string]any{"status": f.calStatus, "events": len(req.Events)})
 	}))
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
@@ -164,19 +246,19 @@ func (k *fakeKeychain) get() string {
 
 type notes struct {
 	mu   sync.Mutex
-	list []string
+	list []Notice
 }
 
-func (n *notes) notify(_, message string) {
+func (n *notes) notify(x Notice) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.list = append(n.list, message)
+	n.list = append(n.list, x)
 }
 
-func (n *notes) all() []string {
+func (n *notes) all() []Notice {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return append([]string(nil), n.list...)
+	return append([]Notice(nil), n.list...)
 }
 
 // testInstall is a WoW Forever folder with the addon and one account.
@@ -197,8 +279,17 @@ func savedPath(dir, account string) string {
 // its time forward so the change is seen even on coarse file systems.
 func writeSaved(t *testing.T, path string, awards ...Award) {
 	t.Helper()
+	writeSavedGuild(t, path, nil, awards...)
+}
+
+// writeSavedGuild writes awards and, when g is set, the guild table.
+func writeSavedGuild(t *testing.T, path string, g *GuildData, awards ...Award) {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("\nChronicleCompanionForeverDB = {\n[\"collections\"] = {\n[\"last_updated\"] = 1794974316,\n},\n")
+	if g != nil {
+		writeGuildLua(&b, g)
+	}
 	b.WriteString("[\"loot\"] = {\n[\"Version\"] = 1,\n[\"Awards\"] = {\n")
 	for i, a := range awards {
 		fmt.Fprintf(&b, "{\n[\"Uid\"] = %s,\n[\"Raid\"] = %d,\n[\"Zone\"] = %d,\n[\"Item\"] = %d,\n[\"ItemName\"] = %s,\n",
@@ -212,6 +303,116 @@ func writeSaved(t *testing.T, path string, awards ...Award) {
 	}
 	b.WriteString("},\n},\n}\n")
 	writeFileLater(t, path, b.String())
+}
+
+// writeGuildLua serializes ChronicleCompanionForeverDB.guild as WoW does.
+func writeGuildLua(b *strings.Builder, g *GuildData) {
+	kv := func(key string, value any) {
+		switch v := value.(type) {
+		case string:
+			fmt.Fprintf(b, "[%q] = %s,\n", key, luaString(v))
+		default:
+			fmt.Fprintf(b, "[%q] = %v,\n", key, v)
+		}
+	}
+	b.WriteString("[\"guild\"] = {\n[\"Version\"] = 1,\n[\"Roster\"] = {\n")
+	for i, e := range g.Roster {
+		b.WriteString("{\n")
+		kv("Uid", e.UID)
+		kv("Kind", e.Kind)
+		kv("Name", e.Name)
+		kv("Actor", e.Actor)
+		kv("Rank", e.Rank)
+		kv("Guild", e.Guild)
+		kv("At", e.At)
+		fmt.Fprintf(b, "}, -- [%d]\n", i+1)
+	}
+	b.WriteString("},\n")
+	if bank := g.Bank; bank != nil {
+		b.WriteString("[\"Bank\"] = {\n")
+		kv("At", bank.At)
+		kv("Guild", bank.Guild)
+		kv("Money", bank.Money)
+		b.WriteString("[\"Tabs\"] = {\n")
+		for i, tab := range bank.Tabs {
+			b.WriteString("{\n")
+			kv("Index", tab.Index)
+			kv("Name", tab.Name)
+			kv("Icon", tab.Icon)
+			b.WriteString("[\"Items\"] = {\n")
+			for j, it := range tab.Items {
+				b.WriteString("{\n")
+				kv("Slot", it.Slot)
+				kv("Item", it.Item)
+				kv("Count", it.Count)
+				kv("Name", it.Name)
+				fmt.Fprintf(b, "}, -- [%d]\n", j+1)
+			}
+			fmt.Fprintf(b, "},\n}, -- [%d]\n", i+1)
+		}
+		b.WriteString("},\n},\n")
+	}
+	b.WriteString("[\"BankLog\"] = {\n")
+	for i, e := range g.BankLog {
+		b.WriteString("{\n")
+		kv("Uid", e.UID)
+		kv("Tab", e.Tab)
+		kv("Kind", e.Kind)
+		kv("Name", e.Name)
+		kv("Item", e.Item)
+		kv("ItemName", e.ItemName)
+		kv("Count", e.Count)
+		kv("Money", e.Money)
+		kv("ToTab", e.ToTab)
+		kv("At", e.At)
+		fmt.Fprintf(b, "}, -- [%d]\n", i+1)
+	}
+	b.WriteString("},\n")
+	if cal := g.Calendar; cal != nil {
+		b.WriteString("[\"Calendar\"] = {\n")
+		kv("At", cal.At)
+		kv("Guild", cal.Guild)
+		kv("From", cal.From)
+		kv("To", cal.To)
+		b.WriteString("[\"Events\"] = {\n")
+		for i, e := range cal.Events {
+			b.WriteString("{\n")
+			kv("Uid", e.UID)
+			kv("Title", e.Title)
+			kv("CalendarType", e.CalendarType)
+			kv("Type", e.Type)
+			kv("Starts", e.Starts)
+			kv("Creator", e.Creator)
+			kv("Description", e.Description)
+			fmt.Fprintf(b, "}, -- [%d]\n", i+1)
+		}
+		b.WriteString("},\n},\n")
+	}
+	b.WriteString("},\n")
+}
+
+// guildSample is the guild data of docs/cr-guild-sync.md, plus a roster event
+// of another guild.
+func guildSample() *GuildData {
+	return &GuildData{
+		Roster: []RosterEvent{
+			{UID: "r-2", Kind: "promote", Name: "Кексик", Actor: "Данпиэль", Rank: "Офицер", Guild: "Chain Reaction", At: 1796413600},
+			{UID: "r-1", Kind: "kick", Name: "Тошка", Actor: "Данпиэль", Guild: "Chain Reaction", At: 1796413531},
+			{UID: "r-x", Kind: "join", Name: "Чужой", Guild: "Other Guild", At: 1796413000},
+		},
+		Bank: &BankSnapshot{At: 1796413531, Guild: "Chain Reaction", Money: 12345678, Tabs: []BankTab{
+			{Index: 1, Name: "Расходка", Icon: 133784, Items: []BankItem{{Slot: 1, Item: 13444, Count: 20, Name: "Major Mana Potion"}}},
+			{Index: 2, Name: "Пусто", Icon: 134400, Items: []BankItem{}},
+		}},
+		BankLog: []BankLogEntry{
+			{UID: "b-1", Tab: 1, Kind: "withdraw", Name: "Тошка", Item: 13444, ItemName: "Major Mana Potion", Count: 5, At: 1796410000},
+			{UID: "b-2", Tab: 1, Kind: "move", Name: "Тошка", Item: 13444, ItemName: "Major Mana Potion", Count: 1, ToTab: 2, At: 1796410100},
+		},
+		Calendar: &CalendarSnapshot{At: 1796413531, Guild: "Chain Reaction", From: 1796342400, To: 1798934400, Events: []CalendarEvent{
+			{UID: "cal-1", Title: "ОН рейд", CalendarType: "GUILD_EVENT", Type: "raid", Starts: 1796420700, Creator: "Данпиэль", Description: "Сбор у входа"},
+			{UID: "cal-2", Title: "Собрание", CalendarType: "GUILD_ANNOUNCEMENT", Type: "meeting", Starts: 1796500000, Creator: "Данпиэль"},
+		}},
+	}
 }
 
 func writeFileLater(t *testing.T, path, content string) {
@@ -230,6 +431,8 @@ func award(uid string, at int64) Award {
 	return Award{UID: uid, Raid: 42, Zone: 2717, Item: 18814, ItemName: "Choker of the Fire Lord", Name: "Тошка", Kind: "ms", Roll: 87, At: at, By: "Данпиэль", Changed: at}
 }
 
+var testNow = time.Date(2026, 12, 4, 12, 3, 0, 0, time.Local)
+
 type harness struct {
 	site     *fakeSite
 	keys     *fakeKeychain
@@ -238,11 +441,20 @@ type harness struct {
 	statPath string
 	installs []string
 	svc      *Service
+
+	mu       sync.Mutex
+	features Features
+}
+
+func (h *harness) setFeatures(f Features) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.features = f
 }
 
 func newHarness(t *testing.T, installs ...string) *harness {
 	t.Helper()
-	h := &harness{site: newFakeSite(t), keys: &fakeKeychain{}, notes: &notes{}, installs: installs}
+	h := &harness{site: newFakeSite(t), keys: &fakeKeychain{}, notes: &notes{}, installs: installs, features: AllFeatures()}
 	h.statPath = filepath.Join(t.TempDir(), "state.json")
 	var err error
 	h.st, err = store.Open(h.statPath)
@@ -257,7 +469,8 @@ func (h *harness) newService() *Service {
 	return New(Config{
 		Server: h.site.srv.URL, Keychain: h.keys.keychain(), Ledger: StoreLedger{Store: h.st},
 		Installs: func() []string { return h.installs }, Notify: h.notes.notify,
-		Now: func() time.Time { return time.Date(2026, 12, 4, 12, 3, 0, 0, time.Local) },
+		Features: func() Features { h.mu.Lock(); defer h.mu.Unlock(); return h.features },
+		Now:      func() time.Time { return testNow },
 	})
 }
 
@@ -278,25 +491,31 @@ func TestSyncReservesAndAwards(t *testing.T) {
 		}
 	})
 
-	require.Equal(t, "Подключено: Данпиэль", h.svc.Status().Label())
+	require.Equal(t, "Connected: Данпиэль", h.svc.Status().Label())
 	h.svc.Sync(ctx)
 
 	content, err := os.ReadFile(LootSyncPath(install))
 	require.NoError(t, err)
-	want, sum := RenderLootSync(h.site.srv.URL, &h.site.sync)
+	want, sum := RenderLootSync(h.site.srv.URL, &h.site.sync, AllFeatures())
 	require.Equal(t, string(want), string(content))
 	require.Equal(t, sum, fileSHA(content))
 	_, err = os.Stat(LootSyncPath(noAddon))
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	require.Equal(t, [][]string{{"uid-1", "uid-2"}}, h.site.postedUIDs())
-	require.Equal(t, []string{
-		"Лут загружен на сайт: 1",
-		"Сайт не принял награды: 1. unknown character Подробности в журнале Sidekick.",
+	require.Equal(t, []Notice{
+		{Kind: NoticeAwardsUploaded, Count: 1},
+		{Kind: NoticeAwardsRejected, Count: 1, Detail: "unknown character"},
 	}, h.notes.all())
 	st := h.svc.Status()
 	require.Equal(t, StateConnected, st.State)
-	require.Equal(t, "Подключено: Данпиэль · синхр. 12:03 · рейдов: 1", st.Label())
+	require.Equal(t, "Connected: Данпиэль · synced 12:03 · raids: 1", st.Label())
+	require.Equal(t, "Chain Reaction", st.Guild)
+	require.Equal(t, AllFeatures(), st.Features)
+	require.Equal(t, FeatureStatus{At: testNow, Count: 1, Note: NoteAwardsUploaded}, st.Feature[FeatureLoot],
+		"the awards went up after the raids were written")
+	require.Equal(t, FeatureStatus{At: testNow, Count: 0, Note: NoteEventsWritten}, st.Feature[FeatureEvents])
+	require.Equal(t, FeatureStatus{}, st.Feature[FeatureRoster], "no guild data saved")
 
 	// Accepted and rejected versions are both remembered, in state.json.
 	reopened, err := store.Open(h.statPath)
@@ -386,7 +605,7 @@ func TestSyncAwardsInBatches(t *testing.T) {
 	require.Len(t, posted[1], 200)
 	require.Len(t, posted[2], 50)
 	require.Equal(t, "uid-000", posted[0][0])
-	require.Equal(t, []string{"Лут загружен на сайт: 450"}, h.notes.all())
+	require.Equal(t, []Notice{{Kind: NoticeAwardsUploaded, Count: 450}}, h.notes.all())
 	require.Len(t, h.st.Get().CRLootSent, 450)
 }
 
@@ -399,7 +618,9 @@ func TestSyncRetriesAfterServerError(t *testing.T) {
 	h.svc.Sync(context.Background())
 	st := h.svc.Status()
 	require.Equal(t, StateError, st.State)
-	require.Equal(t, "Ошибка: "+strings.TrimPrefix(h.site.srv.URL, "http://")+" ответил 502", st.Label())
+	require.Equal(t, "http:502", st.Message)
+	require.Equal(t, "Error: the site answered 502", st.Label())
+	require.Equal(t, "http:502", st.Feature[FeatureLoot].Err)
 	require.Empty(t, h.st.Get().CRLootSent)
 	require.FileExists(t, LootSyncPath(install), "reserves are written even when the upload fails")
 
@@ -454,7 +675,9 @@ func TestSyncUnauthorizedDisconnects(t *testing.T) {
 	h.svc.Sync(context.Background())
 	st := h.svc.Status()
 	require.Equal(t, StateDisconnected, st.State)
-	require.Equal(t, "Не подключено: вход отозван на сайте", st.Label())
+	require.Equal(t, ReasonRevoked, st.Message)
+	require.Equal(t, "Not connected: the sign-in was revoked on the site", st.Label())
+	require.Equal(t, []Notice{{Kind: NoticeSigninRevoked, Detail: strings.TrimPrefix(h.site.srv.URL, "http://")}}, h.notes.all())
 	require.Empty(t, h.keys.get())
 	require.Empty(t, h.site.postedUIDs())
 
@@ -472,7 +695,7 @@ func TestSyncNotAnOfficer(t *testing.T) {
 
 	h.site.set(func(f *fakeSite) { f.officer = false })
 	h.svc.Sync(context.Background())
-	require.Equal(t, "Не офицер: Данпиэль", h.svc.Status().Label())
+	require.Equal(t, "Not an officer: Данпиэль", h.svc.Status().Label())
 	h.site.mu.Lock()
 	require.Equal(t, 0, h.site.syncCalls, "the loot endpoints are left alone")
 	h.site.mu.Unlock()
@@ -511,7 +734,7 @@ func TestDisconnectRevokes(t *testing.T) {
 	h.svc.Disconnect(context.Background())
 	require.Equal(t, 1, h.site.count(func(f *fakeSite) int { return f.revokes }))
 	require.Empty(t, h.keys.get())
-	require.Equal(t, "Не подключено", h.svc.Status().Label())
+	require.Equal(t, "Not connected", h.svc.Status().Label())
 }
 
 func TestRunSyncsOnTickAndOnDemand(t *testing.T) {
@@ -564,13 +787,29 @@ func TestNormalizeServer(t *testing.T) {
 
 func TestStatusLabels(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "Не подключено", Status{}.Label())
-	require.Equal(t, "Подключение отклонено", Status{Message: "Подключение отклонено"}.Label())
-	require.Equal(t, "Подключение: жду код…", Status{State: StatePairing}.Label())
-	require.Equal(t, "Код ABCD-EFGH: подтвердите в браузере…", Status{State: StatePairing, Code: "ABCD-EFGH"}.Label())
-	require.Equal(t, "Подключено: Тошка · рейдов: 0", Status{State: StateConnected, Name: "Тошка", HaveRaids: true}.Label())
-	require.Equal(t, "Не офицер", Status{State: StateNotOfficer}.Label())
-	require.Equal(t, "Ошибка: нет связи с cr.danpiel.net", Status{State: StateError, Message: "нет связи с cr.danpiel.net"}.Label())
+	require.Equal(t, "Not connected", Status{}.Label())
+	require.Equal(t, "Connection denied", Status{Message: ReasonDenied}.Label())
+	require.Equal(t, "Connecting: waiting for a code…", Status{State: StatePairing}.Label())
+	require.Equal(t, "Code ABCD-EFGH: confirm it in the browser…", Status{State: StatePairing, Code: "ABCD-EFGH"}.Label())
+	require.Equal(t, "Connected: Тошка · raids: 0", Status{State: StateConnected, Name: "Тошка", HaveRaids: true}.Label())
+	require.Equal(t, "Not an officer", Status{State: StateNotOfficer}.Label())
+	require.Equal(t, "Error: no connection to the site", Status{State: StateError, Message: ReasonOffline}.Label())
+	require.Equal(t, "Error: the site refuses data of guild A:B", Status{State: StateError, Message: "wrong_guild:A:B"}.Label())
 	require.True(t, Status{State: StateError}.Connected())
 	require.False(t, Status{State: StatePairing}.Connected())
+	require.Equal(t, "not_officer", StateNotOfficer.String())
+
+	reason, detail := SplitReason("wrong_guild:A:B")
+	require.Equal(t, ReasonWrongGuild, reason)
+	require.Equal(t, "A:B", detail)
+	reason, detail = SplitReason(ReasonOffline)
+	require.Equal(t, ReasonOffline, reason)
+	require.Empty(t, detail)
+
+	require.Equal(t, Features{true, true, true, true, true}, AllFeatures())
+	for _, name := range FeatureNames {
+		require.True(t, AllFeatures().On(name), name)
+		require.False(t, Features{}.On(name), name)
+	}
+	require.False(t, AllFeatures().On("nope"))
 }

@@ -79,7 +79,9 @@ func TestConnectDeviceFlow(t *testing.T) {
 	})
 
 	require.Equal(t, []string{"https://cr.danpiel.net/sidekick?code=ABCD-EFGH"}, opened)
-	require.Equal(t, "Код ABCD-EFGH: подтвердите в браузере…", whileOpen.Label())
+	require.Equal(t, StatePairing, whileOpen.State)
+	require.Equal(t, "ABCD-EFGH", whileOpen.Code)
+	require.Equal(t, "Code ABCD-EFGH: confirm it in the browser…", whileOpen.Label())
 	require.Len(t, site.deviceForms, 1)
 	require.Equal(t, "chronicle-sidekick", site.deviceForms[0].Get("client_id"))
 	require.Equal(t, "Gaming PC", site.deviceForms[0].Get("name"))
@@ -93,9 +95,8 @@ func TestConnectDeviceFlow(t *testing.T) {
 	var saved Credentials
 	require.NoError(t, json.Unmarshal([]byte(keys.get()), &saved))
 	require.Equal(t, Credentials{Server: site.srv.URL, Token: "crs_new", Name: "Данпиэль"}, saved)
-	require.Equal(t, "Подключено: Данпиэль", svc.Status().Label())
-	host := strings.TrimPrefix(site.srv.URL, "http://")
-	require.Equal(t, []string{"Подключено к " + host + ": Данпиэль."}, n.all())
+	require.Equal(t, "Connected: Данпиэль", svc.Status().Label())
+	require.Equal(t, []Notice{{Kind: NoticeConnected, Detail: "Данпиэль"}}, n.all())
 
 	// A restart finds the sign-in in the keychain.
 	again := New(Config{Server: site.srv.URL, Keychain: keys.keychain()})
@@ -107,12 +108,13 @@ func TestConnectOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		answer func(http.ResponseWriter)
+		reason string
 		label  string
 		notice string
 	}{
-		{"denied", tokenError("access_denied"), "Подключение отклонено", "Подключение отклонено."},
-		{"expired", tokenError("expired_token"), "Код истёк, подключитесь снова", "Код подключения истёк, попробуйте снова."},
-		{"invalid grant", tokenError("invalid_grant"), "Код истёк, подключитесь снова", "Код подключения истёк, попробуйте снова."},
+		{"denied", tokenError("access_denied"), ReasonDenied, "Connection denied", NoticeConnectDenied},
+		{"expired", tokenError("expired_token"), ReasonExpired, "The code expired, connect again", NoticeConnectExpired},
+		{"invalid grant", tokenError("invalid_grant"), ReasonExpired, "The code expired, connect again", NoticeConnectExpired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -123,8 +125,9 @@ func TestConnectOutcomes(t *testing.T) {
 			svc.Connect(context.Background(), func(string) {})
 			st := svc.Status()
 			require.Equal(t, StateDisconnected, st.State)
+			require.Equal(t, tc.reason, st.Message)
 			require.Equal(t, tc.label, st.Label())
-			require.Equal(t, []string{tc.notice}, n.all())
+			require.Equal(t, []Notice{{Kind: tc.notice}}, n.all())
 			require.Empty(t, keys.get())
 		})
 	}
@@ -137,7 +140,8 @@ func TestConnectCanceled(t *testing.T) {
 	n := &notes{}
 	svc := New(Config{Server: site.srv.URL, Keychain: keys.keychain(), Notify: n.notify})
 	svc.Connect(context.Background(), func(string) { svc.CancelConnect() })
-	require.Equal(t, "Подключение отменено", svc.Status().Label())
+	require.Equal(t, ReasonCanceled, svc.Status().Message)
+	require.Equal(t, "Connection canceled", svc.Status().Label())
 	require.Empty(t, n.all())
 	require.Empty(t, keys.get())
 }
@@ -152,6 +156,7 @@ func TestConnectUnreachable(t *testing.T) {
 	svc.Connect(context.Background(), func(string) { opened = true })
 	require.False(t, opened)
 	host := strings.TrimPrefix(site.srv.URL, "http://")
-	require.Equal(t, "Не удалось связаться с "+host, svc.Status().Label())
-	require.Len(t, n.all(), 1)
+	require.Equal(t, ReasonOffline, svc.Status().Message)
+	require.Equal(t, "No connection to the site", svc.Status().Label())
+	require.Equal(t, []Notice{{Kind: NoticeConnectFailed, Detail: host}}, n.all())
 }

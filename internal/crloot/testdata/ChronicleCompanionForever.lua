@@ -90,5 +90,105 @@ false, -- [1]
 }, -- [3]
 },
 },
+["guild"] = {
+["Version"] = 1,
+["Counter"] = 12,
+["Roster"] = {
+{
+["Uid"] = "Player-1234-0ABC-1796413531-7",
+["Kind"] = "kick",
+["Name"] = "Тошка",
+["Actor"] = "Данпиэль",
+["Rank"] = "",
+["Guild"] = "Chain Reaction",
+["At"] = 1796413531,
+}, -- [1]
+{
+["Uid"] = "Player-1234-0ABC-1796413600-8",
+["Kind"] = "promote",
+["Name"] = "Кексик",
+["Actor"] = "Данпиэль",
+["Rank"] = "Офицер",
+["Guild"] = "Chain Reaction",
+["At"] = 1796413600,
+}, -- [2]
+},
+["Bank"] = {
+["At"] = 1796413531,
+["Guild"] = "Chain Reaction",
+["Money"] = 12345678,
+["Tabs"] = {
+{
+["Index"] = 1,
+["Name"] = "Расходка",
+["Icon"] = 133784,
+["Items"] = {
+{
+["Slot"] = 1,
+["Item"] = 13444,
+["Count"] = 20,
+["Name"] = "Major Mana Potion",
+}, -- [1]
+{
+["Slot"] = 7,
+["Item"] = 12360,
+["Count"] = 1,
+["Name"] = "Arcanite Bar",
+}, -- [2]
+},
+}, -- [1]
+{
+["Index"] = 2,
+["Name"] = "Пусто",
+["Icon"] = 134400,
+["Items"] = {
+},
+}, -- [2]
+},
+},
+["BankLog"] = {
+{
+["Uid"] = "b1-withdraw-13444-5-Тошка-499003",
+["Tab"] = 1,
+["Kind"] = "withdraw",
+["Name"] = "Тошка",
+["Item"] = 13444,
+["ItemName"] = "Major Mana Potion",
+["Count"] = 5,
+["Money"] = 0,
+["ToTab"] = 0,
+["At"] = 1796410000,
+}, -- [1]
+{
+["Uid"] = "b0-depositMoney-0-0-Кексик-499003",
+["Tab"] = 0,
+["Kind"] = "depositMoney",
+["Name"] = "Кексик",
+["Item"] = 0,
+["ItemName"] = "",
+["Count"] = 0,
+["Money"] = 500000,
+["ToTab"] = 0,
+["At"] = 1796410000,
+}, -- [2]
+},
+["Calendar"] = {
+["At"] = 1796413531,
+["Guild"] = "Chain Reaction",
+["From"] = 1796342400,
+["To"] = 1798934400,
+["Events"] = {
+{
+["Uid"] = "cal-1796420700-ОН",
+["Title"] = "ОН рейд",
+["CalendarType"] = "GUILD_EVENT",
+["Type"] = "raid",
+["Starts"] = 1796420700,
+["Creator"] = "Данпиэль",
+["Description"] = "Сбор у входа\nв 19:45",
+}, -- [1]
+},
+},
+},
 }
 ChronicleCompanionForeverCharDB = nil
