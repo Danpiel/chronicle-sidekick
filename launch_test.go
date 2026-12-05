@@ -16,7 +16,7 @@ import (
 func TestLaunchTargetPrefersWoWForever(t *testing.T) {
 	t.Parallel()
 	vanilla := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(vanilla, "WoW.exe"), []byte("exe"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(vanilla, "Wow.exe"), []byte("exe"), 0o644))
 	forever := t.TempDir()
 	installs := []wowdir.Install{
 		{Dir: vanilla, DetectedLogFormat: logformat.LogFormat("1.12a-cc-addon")},
