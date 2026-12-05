@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
 	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
@@ -104,14 +106,30 @@ func ChronicleCustomLogGlobs(dir string) []string {
 
 const classic1142Build = "1.14.2.42597"
 
+// foreverProduct is WoW Forever's Blizzard product code.
+const foreverProduct = "wowf"
+
+// flavorProduct reads the product code from a Blizzard flavor folder's
+// .flavor.info (its second line: wowf, wow, wow_classic, wow_classic_era,
+// wow_beta, wowt, w3, …). ok is false without the file; product is "" when
+// the file names none.
+func flavorProduct(dir string) (product string, ok bool) {
+	body, err := os.ReadFile(filepath.Join(dir, ".flavor.info"))
+	if err != nil {
+		return "", false
+	}
+	lines := strings.Split(string(body), "\n")
+	if len(lines) > 1 {
+		product = strings.TrimSpace(lines[1])
+	}
+	return product, true
+}
+
 func detectedLogFormat(dir string) logformat.LogFormat {
 	// Forever identifies itself as wowf even when its directory is renamed.
 	// Check the product before shared .build.info, which may describe another client.
-	if body, err := os.ReadFile(filepath.Join(dir, ".flavor.info")); err == nil {
-		lines := strings.Split(string(body), "\n")
-		if len(lines) > 1 && strings.TrimSpace(lines[1]) == "wowf" {
-			return logformat.LogFormatV22Cleu
-		}
+	if product, _ := flavorProduct(dir); product == foreverProduct {
+		return logformat.LogFormatV22Cleu
 	}
 	for _, buildInfo := range []string{
 		filepath.Join(dir, ".build.info"),
@@ -204,8 +222,77 @@ func readBuildInfoVersion(r io.Reader) string {
 	return first
 }
 
-// StandardRoots lists the places WoW is commonly installed on this OS.
+// StandardRoots lists the places WoW is commonly installed on this OS. On
+// Windows it adds what the system knows: Blizzard's registry keys, the
+// uninstall entries, Battle.net's product.db, the folders of running Wow*.exe
+// and the usual folders on every fixed drive. Only existing folders of those
+// are listed; nothing is scanned deeply. The Windows part is cached for
+// platformRootsTTL, since callers ask often.
 func StandardRoots() []string {
+	roots := append(commonRoots(), cachedPlatformRoots()...)
+	return dedupeRoots(roots)
+}
+
+// platformRootsTTL bounds how stale the cached platform roots may be.
+const platformRootsTTL = time.Minute
+
+var platformCache struct {
+	sync.Mutex
+	at    time.Time
+	roots []string
+}
+
+func cachedPlatformRoots() []string {
+	platformCache.Lock()
+	defer platformCache.Unlock()
+	if platformCache.at.IsZero() || time.Since(platformCache.at) > platformRootsTTL {
+		platformCache.roots, platformCache.at = platformRoots(), time.Now()
+	}
+	return append([]string(nil), platformCache.roots...)
+}
+
+// dedupeRoots cleans the roots and drops repeats (case-insensitively on
+// Windows), keeping the first.
+func dedupeRoots(roots []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		root = filepath.Clean(root)
+		if key := dirKey(root); !seen[key] {
+			seen[key] = true
+			out = append(out, root)
+		}
+	}
+	return out
+}
+
+// dirKey is the identity of a folder path: case-insensitive on Windows.
+func dirKey(dir string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(filepath.Clean(dir))
+	}
+	return filepath.Clean(dir)
+}
+
+// withParent returns a folder and its parent: an install path may name a
+// flavor folder (…\_forever_) or the folder holding the flavors. A drive or
+// file system root is never added as a parent.
+func withParent(dir string) []string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	dir = filepath.Clean(dir)
+	if parent := filepath.Dir(dir); parent != dir && filepath.Dir(parent) != parent {
+		return []string{dir, parent}
+	}
+	return []string{dir}
+}
+
+func commonRoots() []string {
 	home, _ := os.UserHomeDir()
 	var roots []string
 	switch runtime.GOOS {
@@ -253,8 +340,8 @@ func Detect(roots []string, _ tenant.Layout) []Install {
 	seen := map[string]bool{}
 	for _, root := range roots {
 		for _, inst := range scan(root) {
-			if !seen[inst.Dir] {
-				seen[inst.Dir] = true
+			if key := dirKey(inst.Dir); !seen[key] {
+				seen[key] = true
 				out = append(out, inst)
 			}
 		}
@@ -320,8 +407,15 @@ func scan(root string) []Install {
 }
 
 func installAt(dir string) (Install, bool) {
-	if exists(filepath.Join(dir, ".flavor.info")) {
-		return foreverInstall(dir), true
+	if product, ok := flavorProduct(dir); ok {
+		install := foreverInstall(dir)
+		// Retail, modern classic, beta and PTR clients (and other Blizzard
+		// games) name their own product: they are not Forever. The 1.14.2
+		// client behind HermesProxy is the one other product Sidekick serves.
+		if product != "" && product != foreverProduct && install.DetectedLogFormat != logformat.LogFormatHermesproxy1142Cc {
+			return Install{}, false
+		}
+		return install, true
 	}
 	host, err := ReadRealmlist(dir)
 	if err != nil {

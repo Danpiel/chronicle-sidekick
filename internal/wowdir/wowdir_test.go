@@ -181,3 +181,86 @@ func TestDetectsForeverProduct(t *testing.T) {
 		})
 	}
 }
+
+// writeFlavor makes <root>/<flavor> a Blizzard flavor folder of product.
+func writeFlavor(t *testing.T, root, flavor, product string) string {
+	t.Helper()
+	dir := filepath.Join(root, flavor)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "Logs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".flavor.info"), []byte("Product Flavor!STRING:0:\r\n"+product+"\r\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Wow.exe"), nil, 0o644))
+	return dir
+}
+
+func TestSkipsOtherBlizzardProducts(t *testing.T) {
+	t.Parallel()
+	// One Battle.net folder with Forever beside retail, modern classic, beta,
+	// PTR and another Blizzard game: only Forever is a Sidekick client.
+	root := filepath.Join(t.TempDir(), "World of Warcraft")
+	forever := writeFlavor(t, root, "_forever_", "wowf")
+	others := map[string]string{
+		"_retail_":       "wow",
+		"_classic_":      "wow_classic",
+		"_classic_era_":  "wow_classic_era",
+		"_beta_":         "wow_beta",
+		"_ptr_":          "wowt",
+		"_classic_ptr_":  "wow_classic_ptr",
+		"_anniversary_":  "wow_anniversary",
+		"_warcraft_iii_": "w3",
+	}
+	for flavor, product := range others {
+		writeFlavor(t, root, flavor, product)
+	}
+
+	got := wowdir.Detect([]string{root}, tenant.DefaultLayout)
+	require.Len(t, got, 1)
+	require.Equal(t, forever, got[0].Dir)
+	require.Equal(t, tenant.ForeverBaseURL, got[0].BaseURL)
+
+	resolved, err := wowdir.Resolve(root, tenant.DefaultLayout)
+	require.NoError(t, err)
+	require.Equal(t, got, resolved)
+	for flavor := range others {
+		_, err := wowdir.Resolve(filepath.Join(root, flavor), tenant.DefaultLayout)
+		require.ErrorIs(t, err, wowdir.ErrNotFound, flavor)
+	}
+}
+
+func TestKeepsHermesClassicEraProduct(t *testing.T) {
+	t.Parallel()
+	// The 1.14.2 classic era client behind HermesProxy names its product too.
+	root := filepath.Join(t.TempDir(), "World of Warcraft")
+	dir := writeFlavor(t, root, "_classic_era_", "wow_classic_era")
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".build.info"), []byte("Version!STRING:0|Product!STRING:0\n1.14.2.42597|wow_classic_era\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "HermesProxy.config"), []byte(`<add key="ServerAddress" value="login2.twinstar-wow.com:3724" />`), 0o644))
+
+	got := wowdir.Detect([]string{root}, tenant.DefaultLayout)
+	require.Len(t, got, 1)
+	require.Equal(t, dir, got[0].Dir)
+	require.Equal(t, logformat.LogFormatHermesproxy1142Cc, got[0].DetectedLogFormat)
+	require.Equal(t, "Kronos", got[0].Flavor)
+}
+
+func TestDetectDropsRepeatedInstalls(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "World of Warcraft")
+	dir := writeFlavor(t, root, "_forever_", "wowf")
+	// The same install reached from its folder, its parent and a repeat.
+	got := wowdir.Detect([]string{root, dir, root + string(filepath.Separator), dir}, tenant.DefaultLayout)
+	require.Len(t, got, 1)
+	require.Equal(t, dir, got[0].Dir)
+}
+
+func TestStandardRoots(t *testing.T) {
+	t.Parallel()
+	roots := wowdir.StandardRoots()
+	seen := map[string]bool{}
+	for _, root := range roots {
+		require.NotEmpty(t, root)
+		require.Equal(t, filepath.Clean(root), root)
+		require.False(t, seen[root], "repeated root %s", root)
+		seen[root] = true
+	}
+	// Cached: a second call answers the same.
+	require.Equal(t, roots, wowdir.StandardRoots())
+}
