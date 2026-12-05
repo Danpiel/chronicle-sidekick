@@ -17,12 +17,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
+	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
 	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
 	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
 	"github.com/Emyrk/chronicle-sidekick/internal/store"
 	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
+	"github.com/Emyrk/chronicle-sidekick/internal/ui"
 	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
 )
 
@@ -479,15 +482,9 @@ func TestBeginPairingCommitSerializesCancellation(t *testing.T) {
 
 func TestPairingStatusShowsDeviceCode(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "Waiting for device code…", pairingStatus(""))
-	require.Equal(t, "Code ABCD-EFGH: approve in your browser…", pairingStatus("ABCD-EFGH"))
-}
-
-func TestWoWMenuTitleDistinguishesAutomaticFallback(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, "World of Warcraft folders (automatic)", wowMenuTitle(0, true))
-	require.Equal(t, "World of Warcraft folders", wowMenuTitle(0, false))
-	require.Equal(t, "World of Warcraft folders (2)", wowMenuTitle(2, false))
+	require.Equal(t, "Waiting for device code…", pairingStatus(i18n.English, ""))
+	require.Equal(t, "Code ABCD-EFGH: approve in your browser…", pairingStatus(i18n.English, "ABCD-EFGH"))
+	require.Equal(t, "Код ABCD-EFGH: подтвердите в браузере…", pairingStatus(i18n.Russian, "ABCD-EFGH"))
 }
 
 func TestAddAndRemoveWoWPaths(t *testing.T) {
@@ -565,25 +562,6 @@ func TestAddDetectedWoWPathsDeduplicatesSymlink(t *testing.T) {
 	require.Equal(t, []string{manual}, st.WoWPaths)
 }
 
-func TestWoWUploadTargets(t *testing.T) {
-	t.Parallel()
-	installs := []wowdir.Install{
-		{Flavor: "VanillaPlus", Dir: filepath.Join("games", "vanilla")},
-		{Flavor: "Warmane", Dir: filepath.Join("games", "warmane")},
-	}
-	require.Equal(t, []wowUploadTarget{
-		{Name: "VanillaPlus", Dirs: []string{filepath.Join("games", "vanilla")}},
-		{Name: "Warmane", Dirs: []string{filepath.Join("games", "warmane")}},
-	}, wowUploadTargets(installs))
-
-	duplicates := wowUploadTargets([]wowdir.Install{
-		{Flavor: "Warmane", Dir: filepath.Join("games", "one")},
-		{Flavor: "Warmane", Dir: filepath.Join("games", "two")},
-	})
-	require.Equal(t, "Warmane (one)", duplicates[0].Name)
-	require.Equal(t, "Warmane (two)", duplicates[1].Name)
-}
-
 func TestSetLogFormatPersistsLocalSelection(t *testing.T) {
 	t.Parallel()
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
@@ -596,28 +574,6 @@ func TestSetLogFormatPersistsLocalSelection(t *testing.T) {
 	require.NoError(t, a.setLogFormat(install, logformat.LogFormatV22Cleu))
 	require.Equal(t, logformat.LogFormatV22Cleu, st.Get().WoWLogFormats[sidekick.DirectoryID(install.Dir)])
 	require.Error(t, a.setLogFormat(install, logformat.LogFormatV9Cleu))
-}
-
-func TestWoWFolderSites(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	capy := fakeLegacyInstall(t, root, "Capy", "apac.capycraft.io")
-	a := &app{layout: tenant.DefaultLayout}
-	require.Equal(t, []wowSiteLink{{Name: "CapyCraft", URL: "https://capy.chronicleclassic.com"}}, a.wowFolderSites(capy))
-
-	fakeLegacyInstall(t, root, "Warmane", "logon.warmane.com")
-	require.ElementsMatch(t, []wowSiteLink{
-		{Name: "CapyCraft", URL: "https://capy.chronicleclassic.com"},
-		{Name: "Warmane", URL: "https://warmane.chronicleclassic.com"},
-	}, a.wowFolderSites(root))
-}
-
-func TestWoWFolderLabel(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	capy := fakeLegacyInstall(t, root, "Capy Client", "apac.capycraft.io")
-	a := &app{layout: tenant.DefaultLayout}
-	require.Equal(t, "CapyCraft — Capy Client", a.wowFolderLabel(capy))
 }
 
 func TestInstallsReturnsAllConfiguredWoWFolders(t *testing.T) {
@@ -769,4 +725,106 @@ func TestForeverFormatIntegration(t *testing.T) {
 	require.Equal(t, inspection.StatusReady, status.WoWDirectories[0].Inspection.Status)
 	require.Contains(t, status.AutoUploadCapabilities[logformat.LogFormatV22Cleu], sidekick.AutoUploadOnGameExit)
 	require.False(t, logformat.LogFormatV22Cleu.IncludesSidekickStorage())
+}
+
+func TestRemoveWoWFolderRemovesTheConfiguredFolderItCameFrom(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+	root := t.TempDir()
+	capy := fakeLegacyInstall(t, root, "Capy", "apac.capycraft.io")
+	warmane := fakeLegacyInstall(t, t.TempDir(), "Warmane", "logon.warmane.com")
+	require.NoError(t, st.Update(func(s *store.State) {
+		s.WoWPaths = []string{root, warmane}
+		s.WoWPathsSet = true
+		s.WoWLogFormats = map[string]logformat.LogFormat{sidekick.DirectoryID(capy): logformat.LogFormat335aCcAddon}
+	}))
+	a := &app{store: st, layout: tenant.DefaultLayout, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ctx: context.Background()}
+
+	// The window lists the client found inside root; removing it forgets root.
+	a.removeWoWFolder(capy)
+	require.Equal(t, []string{warmane}, st.Get().WoWPaths)
+	require.NotContains(t, st.Get().WoWLogFormats, sidekick.DirectoryID(capy))
+
+	a.removeWoWFolder(warmane)
+	require.Empty(t, st.Get().WoWPaths)
+	require.True(t, st.Get().WoWPathsSet, "an emptied list stays managed, so detection does not bring it back")
+}
+
+func TestAutoUploadOffStopsAutomaticUploads(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".flavor.info"), []byte("Product Flavor!STRING:0\nwowf\n"), 0o644))
+	a := &app{store: st, layout: tenant.DefaultLayout}
+	install := wowdir.Install{Dir: dir, DetectedLogFormat: logformat.LogFormatV22Cleu}
+	require.True(t, a.autoUploadTrigger(install).OnExit)
+
+	require.NoError(t, st.Update(func(s *store.State) { s.AutoUploadOff = true }))
+	require.False(t, a.autoUploadTrigger(install).OnExit)
+}
+
+func TestBuildStateShowsFoldersLogsAndSettings(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".flavor.info"), []byte("Product Flavor!STRING:0\nwowf\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "Logs"), 0o755))
+	older := filepath.Join(dir, "Logs", "WoWCombatLog-010126_100000.txt")
+	newer := filepath.Join(dir, "Logs", "WoWCombatLog-020126_100000.txt")
+	require.NoError(t, os.WriteFile(older, []byte("old"), 0o644))
+	require.NoError(t, os.WriteFile(newer, []byte("newer log"), 0o644))
+	require.NoError(t, os.Chtimes(older, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)))
+	require.NoError(t, st.Update(func(s *store.State) {
+		s.WoWPaths = []string{dir}
+		s.WoWPathsSet = true
+		s.Uploaded = map[string]int64{newer: 4}
+		s.Language = "ru"
+		s.AutoUploadOff = true
+		s.CRFeaturesOff = []string{crloot.FeatureBank}
+	}))
+	// The sign-in server is legacy; the Forever folder uploads to its own site, which the Chronicle card names.
+	a := &app{store: st, layout: tenant.DefaultLayout, server: "https://legacy.chronicleclassic.com"}
+	a.lang.Store(i18n.Russian)
+	a.status = engine.Status{State: engine.StateRecording, Detail: "Recording your combat log."}
+
+	s := a.buildState()
+	require.Equal(t, i18n.Russian, s.Lang)
+	require.Equal(t, ui.EngineRecording, s.Engine.State)
+	require.False(t, s.AutoUpload)
+	require.False(t, s.Chronicle.Connected)
+	require.Equal(t, "forever.chronicleclassic.com", s.Chronicle.Site)
+	require.Len(t, s.Folders, 1)
+	f := s.Folders[0]
+	require.True(t, f.Forever)
+	require.Equal(t, "WoW Forever", f.Client)
+	require.Equal(t, string(logformat.LogFormatV22Cleu), f.Format)
+	require.Len(t, f.Formats, len(logformat.SidekickFormats()))
+	require.NotNil(t, f.Log)
+	require.Equal(t, newer, f.Log.Name)
+	require.EqualValues(t, len("newer log"), f.Log.Size)
+	require.EqualValues(t, 4, f.Log.Uploaded)
+	require.False(t, f.Addon.Installed)
+}
+
+func TestLootFeaturesFollowTheSwitches(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+	a := &app{store: st, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	require.Equal(t, crloot.AllFeatures(), a.lootFeatures())
+
+	a.SetFeature(crloot.FeatureBank, false)
+	a.SetFeature(crloot.FeatureEvents, false)
+	a.SetFeature(crloot.FeatureEvents, false)
+	a.SetFeature("nonsense", false)
+	want := crloot.AllFeatures()
+	want.Bank, want.Events = false, false
+	require.Equal(t, want, a.lootFeatures())
+	require.ElementsMatch(t, []string{crloot.FeatureBank, crloot.FeatureEvents}, st.Get().CRFeaturesOff)
+
+	a.SetFeature(crloot.FeatureBank, true)
+	require.Equal(t, []string{crloot.FeatureEvents}, st.Get().CRFeaturesOff)
 }

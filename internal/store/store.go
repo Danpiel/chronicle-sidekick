@@ -71,6 +71,14 @@ type State struct {
 	// CRLootSent maps each loot award uid to the fingerprint of the version
 	// the site last accepted or rejected, so restarts do not resend it.
 	CRLootSent map[string]string `json:"cr_loot_sent,omitempty"`
+	// Language is the interface language, an i18n code; "" is English.
+	Language string `json:"language,omitempty"`
+	// AutoUploadOff turns automatic uploads off on this computer, whatever
+	// Chronicle's per-folder settings say. Manual uploads still work.
+	AutoUploadOff bool `json:"auto_upload_off,omitempty"`
+	// CRFeaturesOff lists the guild sync features (crloot.Feature*) switched
+	// off on this computer; every other feature is on.
+	CRFeaturesOff []string `json:"cr_features_off,omitempty"`
 }
 
 // EffectiveConfig returns the valid config currently applied. Older state files
@@ -251,6 +259,7 @@ func (s *Store) Get() State {
 	for k, v := range s.st.CRLootSent {
 		cp.CRLootSent[k] = v
 	}
+	cp.CRFeaturesOff = append([]string(nil), s.st.CRFeaturesOff...)
 	return cp
 }
 

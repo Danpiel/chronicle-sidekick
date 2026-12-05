@@ -1,8 +1,8 @@
 package main
 
-//go:generate go run ./scripts/uploader-icon branding/SidekickLogo.png icons
-//go:generate go run ./scripts/windows-icon branding/SidekickLogo.png packaging/AppIcon.ico
-//go:generate go run ./scripts/macos-icon branding/SidekickLogo.png packaging/AppIcon.icns
+//go:generate go run ./scripts/uploader-icon branding/GuildIcon.png icons
+//go:generate go run ./scripts/windows-icon branding/GuildIcon.png packaging/AppIcon.ico
+//go:generate go run ./scripts/macos-icon branding/GuildIcon.png packaging/AppIcon.icns
 //go:generate go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico packaging/AppIcon.ico -o rsrc_windows_amd64.syso
 //go:generate go run github.com/akavel/rsrc@v0.10.2 -arch arm64 -ico packaging/AppIcon.ico -o rsrc_windows_arm64.syso
 
@@ -19,9 +19,8 @@ import (
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
 )
 
-// The branded Chronicle C and three-dot mark are rendered from
-// branding/SidekickLogo.png (go generate). The mark mask is white with alpha;
-// it is tinted gold and composited over the C before the state indicator is added.
+// The Chain Reaction guild icon (cr.danpiel.net) is rendered from
+// branding/GuildIcon.png (go generate); the state dot is added over it.
 var (
 	//go:embed icons/logo_black_36.png
 	logoBlack []byte // macOS body for a light menu bar, 36 px = 18 pt @2x
@@ -31,12 +30,6 @@ var (
 	logoColor16 []byte
 	//go:embed icons/logo_color_32.png
 	logoColor32 []byte
-	//go:embed icons/logo_mark_mask_16.png
-	logoMarkMask16 []byte
-	//go:embed icons/logo_mark_mask_32.png
-	logoMarkMask32 []byte
-	//go:embed icons/logo_mark_mask_36.png
-	logoMarkMask36 []byte
 )
 
 var stateColors = map[engine.State]color.NRGBA{
@@ -49,8 +42,6 @@ var stateColors = map[engine.State]color.NRGBA{
 	engine.StateUploaded:   {0x22, 0xc5, 0x5e, 0xff}, // green: upload complete
 	engine.StateReconnect:  {0xfa, 0xcc, 0x15, 0xff}, // yellow: Chronicle sign-in required
 }
-
-var logoGold = color.NRGBA{R: 0xd7, G: 0xb6, B: 0x6f, A: 0xff}
 
 type iconKey struct {
 	state engine.State
@@ -82,25 +73,18 @@ type sizedPNG struct {
 	size int
 }
 
-// buildIcons composites the platform logo and a bright state dot.
+// buildIcons puts a bright state dot on the platform logo.
 func buildIcons(s engine.State, dark bool) []sizedPNG {
-	type pair struct {
-		body, mask []byte
-		foreground color.NRGBA
-	}
-	pairs := []pair{
-		{logoColor16, logoMarkMask16, logoGold},
-		{logoColor32, logoMarkMask32, logoGold},
-	}
+	bodies := [][]byte{logoColor16, logoColor32}
 	if monoGlyph {
-		pairs = []pair{{logoBlack, logoMarkMask36, color.NRGBA{A: 0xff}}}
+		bodies = [][]byte{logoBlack}
 		if dark {
-			pairs = []pair{{logoWhite, logoMarkMask36, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}}}
+			bodies = [][]byte{logoWhite}
 		}
 	}
-	out := make([]sizedPNG, 0, len(pairs))
-	for _, p := range pairs {
-		img := composeIcon(p.body, p.mask, p.foreground, stateColors[s])
+	out := make([]sizedPNG, 0, len(bodies))
+	for _, body := range bodies {
+		img := composeIcon(body, stateColors[s])
 		var buf bytes.Buffer
 		_ = png.Encode(&buf, img)
 		out = append(out, sizedPNG{buf.Bytes(), img.Bounds().Dx()})
@@ -108,12 +92,10 @@ func buildIcons(s engine.State, dark bool) []sizedPNG {
 	return out
 }
 
-func composeIcon(bodyPNG, maskPNG []byte, foreground, state color.NRGBA) *image.NRGBA {
+func composeIcon(bodyPNG []byte, state color.NRGBA) *image.NRGBA {
 	body := decodePNG(bodyPNG)
-	mark := decodePNG(maskPNG)
 	dst := image.NewNRGBA(body.Bounds())
 	draw.Draw(dst, dst.Bounds(), body, image.Point{}, draw.Src)
-	draw.DrawMask(dst, dst.Bounds(), image.NewUniform(foreground), image.Point{}, mark, image.Point{}, draw.Over)
 	outer, inner := statusDotMasks(body.Bounds())
 	draw.DrawMask(dst, dst.Bounds(), image.NewUniform(color.NRGBA{R: 0x20, G: 0x21, B: 0x24, A: 0xff}), image.Point{}, outer, image.Point{}, draw.Over)
 	draw.DrawMask(dst, dst.Bounds(), image.NewUniform(state), image.Point{}, inner, image.Point{}, draw.Over)

@@ -1,6 +1,6 @@
 name: Sidekick Build
 
-# The fork Danpiel/chronicle-sidekick (Chain Reaction loot sync) ships Windows and Linux builds only: the
+# The fork Danpiel/chronicle-sidekick (Chain Reaction guild sync) ships Windows and Linux builds only: the
 # macOS app needs the upstream project's Sparkle keys and appcast. A v* tag publishes a GitHub release whose
 # checksums.txt is signed with the fork's update key (secret UPDATE_SIGNING_KEY, matching
 # internal/update/update-signing-cert.pem); the in-app updater installs only releases signed with it.
@@ -21,6 +21,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  # The settings window is Gio: pure Go on Windows, cgo with these libraries (Wayland, X11, EGL) on Linux.
+  GIO_DEPS: >-
+    libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev
+    libffi-dev libxcursor-dev libvulkan-dev
+
 jobs:
   test:
     name: Test and vet
@@ -31,35 +37,65 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache: true
+      - name: Install the window's libraries
+        run: sudo apt-get update && sudo apt-get install -y $GIO_DEPS
       - run: go vet ./...
+      - run: GOOS=windows go vet ./...
       - run: go test -race -count=1 ./...
 
-  # Linux and Windows are pure Go (no cgo), so both cross-compile from Linux.
+  # Windows is pure Go and cross-compiles from Linux. Linux builds natively, with cgo for the window, on an
+  # x86 and an Arm runner. Every build uploads its asset; the package job signs and publishes them.
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
-          - { goos: linux, goarch: amd64 }
-          - { goos: linux, goarch: arm64 }
-          - { goos: windows, goarch: amd64 }
-          - { goos: windows, goarch: arm64 }
+          - { goos: linux, goarch: amd64, runner: ubuntu-latest, cgo: '1' }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm, cgo: '1' }
+          - { goos: windows, goarch: amd64, runner: ubuntu-latest, cgo: '0' }
+          - { goos: windows, goarch: arm64, runner: ubuntu-latest, cgo: '0' }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: true
+      - name: Install the window's libraries
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y $GIO_DEPS
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: '0'
-        run: go build -o /dev/null .
+          CGO_ENABLED: ${{ matrix.cgo }}
+        run: |
+          mkdir -p dist
+          if [ "$GOOS" = windows ]; then
+            # windowsgui: no console window behind the tray icon. The rsrc_windows_*.syso icons link in by themselves.
+            go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$VERSION" \
+              -o "dist/Chronicle-Sidekick-windows-$GOARCH.exe" .
+          else
+            mkdir -p bin
+            go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o bin/chronicle-sidekick .
+            tar -C bin -czf "dist/Chronicle-Sidekick-linux-$GOARCH.tar.gz" chronicle-sidekick
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          retention-days: 3
+          path: dist/*
 
-  # Windows (portable and setup executables) and Linux (tar.gz), named as the upstream releases name them, so
-  # the updater's asset filter finds them. Tags publish a GitHub release; manual runs upload an artifact instead.
+  # Windows installers around the portable executables, then checksums signed with the fork's key. Tags publish
+  # a GitHub release; manual runs upload an artifact instead.
   package:
     name: Package
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
@@ -71,10 +107,6 @@ jobs:
       UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: 'go.mod'
-          cache: true
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -85,22 +117,11 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Require the fork's update key
         run: test -n "$UPDATE_SIGNING_KEY"
-      - name: Build
-        env:
-          CGO_ENABLED: '0'
-        run: |
-          mkdir -p dist
-          for arch in amd64 arm64; do
-            # windowsgui: no console window behind the tray icon. The rsrc_windows_*.syso icons link in by themselves.
-            GOOS=windows GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -H=windowsgui -X main.version=$VERSION" \
-              -o "dist/Chronicle-Sidekick-windows-$arch.exe" .
-            mkdir -p "dist/linux-$arch"
-            GOOS=linux GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X main.version=$VERSION" \
-              -o "dist/linux-$arch/chronicle-sidekick" .
-            tar -C "dist/linux-$arch" -czf "dist/Chronicle-Sidekick-linux-$arch.tar.gz" chronicle-sidekick
-          done
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: bin-*
+          path: dist
+          merge-multiple: true
       - name: Install Windows installer tooling
         run: sudo apt-get update && sudo apt-get install -y nsis
       - name: Build Windows installers

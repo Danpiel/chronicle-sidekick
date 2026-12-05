@@ -1,0 +1,284 @@
+package main
+
+import (
+	"context"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
+	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
+	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
+	"github.com/Emyrk/chronicle-sidekick/internal/store"
+	"github.com/Emyrk/chronicle-sidekick/internal/ui"
+	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+)
+
+// The settings window: its State, rebuilt off the UI thread, and the Actions it calls.
+
+var _ ui.Actions = (*app)(nil)
+
+// openRefresh is how often an open window's State is rebuilt anyway, for log sizes and "2 min ago".
+const openRefresh = 5 * time.Second
+
+// showWindow opens the settings window on page, or brings it to the front.
+func (a *app) showWindow(page ui.Page) {
+	if a.win == nil {
+		return
+	}
+	a.rebuildState()
+	a.win.Show(page)
+}
+
+// refreshUI asks for a fresh window State; it never blocks.
+func (a *app) refreshUI() {
+	select {
+	case a.dirty <- struct{}{}:
+	default:
+	}
+}
+
+// refreshLoop rebuilds the window's State when something changed, and every few seconds while the window is open.
+func (a *app) refreshLoop(ctx context.Context) {
+	tick := time.NewTicker(openRefresh)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.dirty:
+		case <-tick.C:
+			if a.win == nil || !a.win.IsOpen() {
+				continue
+			}
+		}
+		if a.win != nil && a.win.IsOpen() {
+			a.rebuildState()
+			a.win.Refresh()
+		}
+	}
+}
+
+func (a *app) rebuildState() {
+	s := a.buildState()
+	a.snapMu.Lock()
+	a.snap = s
+	a.snapMu.Unlock()
+}
+
+// uiState is the window's State; it is called for every frame.
+func (a *app) uiState() ui.State {
+	a.snapMu.Lock()
+	defer a.snapMu.Unlock()
+	return a.snap
+}
+
+func (a *app) buildState() ui.State {
+	st := a.store.Get()
+	l := a.language()
+	a.mu.Lock()
+	status := a.status
+	s := ui.State{
+		Lang:          l,
+		Version:       version,
+		UpdateVersion: a.updateVersion,
+		Updating:      a.updating,
+		Engine:        ui.Engine{State: ui.EngineState(status.State), Detail: status.Detail},
+		Game:          ui.Game{Running: gameRunning(status.State), Starting: a.launching},
+		ReportURL:     status.ReportURL,
+		Chronicle: ui.Chronicle{
+			Pairing: a.pairing,
+			Code:    a.pairCode,
+			Message: a.pairMsg,
+			Site:    hostOf(a.server),
+		},
+	}
+	a.mu.Unlock()
+	s.StartAtLogin = autostart.Enabled()
+	s.AutoUpload = !st.AutoUploadOff
+	s.Chronicle.Connected = a.cachedToken() != "" && status.State != engine.StateReconnect && !s.Chronicle.Pairing
+
+	formats := make([]ui.Option, 0, len(logformat.SidekickFormats()))
+	for _, f := range logformat.SidekickFormats() {
+		label := f.Label()
+		if key := "format." + string(f); i18n.Has(l, key) {
+			label = i18n.T(l, key)
+		}
+		formats = append(formats, ui.Option{Value: string(f), Label: label})
+	}
+	installs := a.installs()
+	if launchAvailable {
+		if target, ok := launchTarget(installs, st.WoWLogFormats); ok {
+			s.Game.Dir = target.Dir
+		}
+	}
+	for _, install := range installs {
+		format := logFormatForInstall(install, st.WoWLogFormats)
+		f := ui.Folder{
+			Path:    install.Dir,
+			Flavor:  install.Flavor,
+			Client:  format.Label(),
+			Format:  string(format),
+			Formats: formats,
+			Log:     newestLog(install, st.Uploaded),
+			Forever: format == logformat.LogFormatV22Cleu,
+		}
+		if f.Client == "Unknown" {
+			f.Client = ""
+		}
+		if f.Flavor == f.Client {
+			f.Flavor = ""
+		}
+		baseURL := install.BaseURL
+		if a.uploadOverride != "" {
+			baseURL = a.uploadOverride
+		}
+		if baseURL != "" {
+			f.Sites = []ui.Link{{Label: hostOf(baseURL), URL: baseURL}}
+		}
+		if f.Forever {
+			f.Addon = a.addonState(install.Dir)
+		}
+		s.Folders = append(s.Folders, f)
+	}
+	// Logs go to each folder's own Chronicle site; the sign-in server is only the fallback for an empty list.
+	var sites []string
+	for _, f := range s.Folders {
+		for _, l := range f.Sites {
+			if !slices.Contains(sites, l.Label) {
+				sites = append(sites, l.Label)
+			}
+		}
+	}
+	if len(sites) > 0 {
+		s.Chronicle.Site = strings.Join(sites, ", ")
+	}
+	s.Guild = a.guildState(st)
+	return s
+}
+
+// newestLog is the install's most recently written combat log.
+func newestLog(install wowdir.Install, uploaded map[string]int64) *ui.LogFile {
+	globs := install.LogGlobs
+	if len(globs) == 0 {
+		globs = wowdir.WoWCombatLogGlobs(install.Dir)
+	}
+	var best *ui.LogFile
+	for _, g := range globs {
+		matches, _ := filepath.Glob(g)
+		for _, m := range matches {
+			fi, err := os.Stat(m)
+			if err != nil || fi.IsDir() {
+				continue
+			}
+			if best == nil || fi.ModTime().After(best.Modified) {
+				best = &ui.LogFile{Name: m, Size: fi.Size(), Modified: fi.ModTime(), Uploaded: uploaded[m]}
+			}
+		}
+	}
+	return best
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	return u.Host
+}
+
+// ---- ui.Actions --------------------------------------------------------------------------------------------------
+
+func (a *app) SetLanguage(lang string) {
+	lang = i18n.Normalize(lang)
+	if err := a.store.Update(func(s *store.State) { s.Language = lang }); err != nil {
+		a.logger.Error("save language", "err", err)
+	}
+	a.lang.Store(lang)
+	a.render()
+}
+
+func (a *app) SetStartAtLogin(on bool) {
+	exe, err := os.Executable()
+	if err == nil {
+		err = autostart.Set(on, exe)
+	}
+	if err != nil {
+		a.logger.Error("start at login", "err", err)
+		a.notify("Chronicle", "Couldn't change the start-at-login setting.")
+	}
+	a.refreshUI()
+	go a.reportStatusOnce(a.ctx)
+}
+
+func (a *app) InstallUpdate() {
+	if nativeUpdaterAvailable() {
+		checkNativeUpdater()
+		return
+	}
+	a.installUpdate(a.ctx, false)
+}
+
+func (a *app) OpenDiagnostics() {
+	dir, err := store.Dir()
+	if err == nil {
+		err = openDirectory(dir)
+	}
+	if err != nil {
+		a.logger.Error("open log folder", "err", err)
+		a.notify("Chronicle", "Couldn't open the Sidekick log folder.")
+	}
+}
+
+func (a *app) OpenURL(u string) { openURL(u) }
+
+func (a *app) ConnectChronicle() { a.connect(a.ctx) }
+
+func (a *app) CancelChronicle() { a.cancelPairing() }
+
+func (a *app) DisconnectChronicle() {
+	a.disconnect(a.ctx)
+	a.render()
+}
+
+func (a *app) ChronicleSettings() {
+	a.viewSettings(a.ctx, openURL)
+	a.mu.Lock()
+	missing := a.settingsURL == ""
+	a.mu.Unlock()
+	if missing {
+		openURL(a.server)
+	}
+}
+
+func (a *app) UploadNow() { a.engine.UploadNow() }
+
+func (a *app) SetAutoUpload(on bool) {
+	if err := a.store.Update(func(s *store.State) { s.AutoUploadOff = !on }); err != nil {
+		a.logger.Error("save auto upload", "err", err)
+	}
+	a.logger.Info("automatic upload", "on", on)
+	a.refreshUI()
+}
+
+func (a *app) AddFolder() { a.chooseFolder(a.ctx) }
+
+func (a *app) DetectFolders() { a.detectWoWFolders(a.ctx) }
+
+func (a *app) RemoveFolder(dir string) { a.removeWoWFolder(dir) }
+
+func (a *app) SetFormat(dir, format string) {
+	if err := a.setLogFormat(wowdir.Install{Dir: dir}, logformat.LogFormat(format)); err != nil {
+		a.logger.Error("save WoW client format", "path", dir, "err", err)
+		return
+	}
+	a.refreshUI()
+	go a.reportStatusOnce(a.ctx)
+	if a.loot != nil {
+		a.loot.SyncNow()
+	}
+}

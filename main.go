@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,11 +22,13 @@ import (
 	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
 	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
 	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
 	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
 	"github.com/Emyrk/chronicle-sidekick/internal/store"
 	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
+	"github.com/Emyrk/chronicle-sidekick/internal/ui"
 	"github.com/Emyrk/chronicle-sidekick/internal/upload"
 	"github.com/Emyrk/chronicle-sidekick/internal/watch"
 	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
@@ -40,7 +43,7 @@ const maxLogSize = 4 << 20
 func main() {
 	if err := run(); err != nil {
 		if errors.Is(err, errAlreadyRunning) && !hasArg(os.Args[1:], "--background") && !hasArg(os.Args[1:], "--wait-for-instance") {
-			showError("Chronicle Sidekick is already running. Use its tray icon, or quit the existing Sidekick before starting it again.")
+			showError(i18n.Sentence(savedLanguage(), "Chronicle Sidekick is already running. Click its tray icon to open it, or quit it before starting it again."))
 		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -154,8 +157,15 @@ func run() error {
 		logger.Warn("load OAuth token", "err", err)
 	}
 	a := &app{
-		server: tn.BaseURL, dataDir: dir, layout: tn.Layout, store: st, logger: logger, cancel: cancel, token: token,
+		server: tn.BaseURL, dataDir: dir, layout: tn.Layout, store: st, logger: logger, ctx: ctx, cancel: cancel, token: token,
 		installation: installation, background: *background, stateDebug: *stateDebug,
+		dirty:     make(chan struct{}, 1),
+		addonBusy: map[string]bool{},
+		addonErr:  map[string]string{},
+	}
+	a.lang.Store(i18n.Normalize(st.Get().Language))
+	if !*stateDebug {
+		a.win = ui.NewWindow("Chronicle Sidekick", a.uiState, a)
 	}
 	if *stateDebug {
 		a.status = stateDebugStatuses[0]
@@ -170,7 +180,8 @@ func run() error {
 		Installs:   a.lootInstallDirs,
 		DeviceName: installation.Name,
 		Version:    version,
-		Notify:     notify,
+		Features:   a.lootFeatures,
+		Notify:     a.lootNotice,
 		OnStatus:   a.onLootStatus,
 		Logger:     logger,
 	})
@@ -246,7 +257,7 @@ func run() error {
 		},
 		Running:        watch.NewGame(tn.Layout, nil).Running,
 		RunningInstall: runningInstall,
-		Notify:         notify,
+		Notify:         a.notify,
 		OnStatus:       a.onStatus,
 		Version:        version,
 		Logger:         logger,
@@ -323,6 +334,9 @@ func (a *app) companionRPCEnabled(install wowdir.Install) bool {
 
 func (a *app) autoUploadTrigger(install wowdir.Install) watch.Trigger {
 	state := a.store.Get()
+	if state.AutoUploadOff {
+		return watch.Trigger{}
+	}
 	mode := sidekick.AutoUploadOnGameExit
 	if config, ok := state.EffectiveConfig().WoWDirectories[sidekick.DirectoryID(install.Dir)]; ok {
 		mode = config.AutoUpload
@@ -519,6 +533,24 @@ func (a *app) installs() []wowdir.Install {
 		}
 	}
 	return found
+}
+
+// savedLanguage reads the interface language from the state file without opening the store, for messages shown
+// before Sidekick starts (another Sidekick may hold the store).
+func savedLanguage() string {
+	dir, err := store.Dir()
+	if err != nil {
+		return i18n.English
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		return i18n.English
+	}
+	var st struct {
+		Language string `json:"language"`
+	}
+	_ = json.Unmarshal(b, &st)
+	return i18n.Normalize(st.Language)
 }
 
 func envOr(key, fallback string) string {

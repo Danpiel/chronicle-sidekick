@@ -2,7 +2,9 @@
 
 Canonical branding assets for Chronicle Sidekick.
 
-- `SidekickLogo.svg`: self-contained master logo for scalable use.
+- `GuildIcon.png`: the Chain Reaction guild icon (cr.danpiel.net), 512 px; the fork's application and tray icons
+  are generated from it.
+- `SidekickLogo.svg`: self-contained master logo for scalable use (upstream's; the fork keeps it for reference).
 - `SidekickLogo.png`: 512 px lossless raster export.
 - `SidekickLogo.webp`: 512 px optimized raster export.
 - `SidekickC.webp`: transparent branded Chronicle C layer used by the animated `/download` logo.
@@ -16,4 +18,5 @@ Regenerate all application and tray icons from the repository root:
 go generate .
 ```
 
-The generators treat `SidekickLogo.png` as the canonical raster source for Windows, macOS, and tray assets.
+The generators treat `GuildIcon.png` as the canonical raster source for Windows, macOS, and tray assets; the tray
+icon adds a status dot in the lower right corner.

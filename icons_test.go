@@ -21,28 +21,24 @@ func nrgbaAt(img image.Image, x, y int) color.NRGBA {
 	return color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 }
 
-// checkIcon asserts that the platform logo remains intact and the state is
+// checkIcon asserts that the logo stays as it is outside the dot and the state is
 // carried by a bright, dark-outlined dot.
-func checkIcon(t *testing.T, s engine.State, img image.Image, body image.Image, mark image.Image, foreground color.NRGBA, msg string) {
+func checkIcon(t *testing.T, s engine.State, img image.Image, body image.Image, msg string) {
 	t.Helper()
 	outer, inner := statusDotMasks(img.Bounds())
-	markPixels, bodyPixels, outlinePixels, statePixels := 0, 0, 0, 0
-	b := mark.Bounds()
+	bodyPixels, outlinePixels, statePixels := 0, 0, 0
+	b := body.Bounds()
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
 			bodyPixel := nrgbaAt(body, x, y)
-			markPixel := nrgbaAt(mark, x, y)
 			iconPixel := nrgbaAt(img, x, y)
 			outerAlpha := outer.AlphaAt(x, y).A
 			innerAlpha := inner.AlphaAt(x, y).A
-			if markPixel.A > 0 && outerAlpha == 0 {
-				markPixels++
-				require.Equal(t, foreground.R, iconPixel.R, "%s: mark red channel (%d,%d)", msg, x, y)
-				require.Equal(t, foreground.G, iconPixel.G, "%s: mark green channel (%d,%d)", msg, x, y)
-				require.Equal(t, foreground.B, iconPixel.B, "%s: mark blue channel (%d,%d)", msg, x, y)
-			}
-			if bodyPixel.A > 0 && markPixel.A == 0 && outerAlpha == 0 {
-				bodyPixels++
+			if outerAlpha == 0 {
+				require.Equal(t, bodyPixel, iconPixel, "%s: logo pixel (%d,%d)", msg, x, y)
+				if bodyPixel.A > 0 {
+					bodyPixels++
+				}
 			}
 			if outerAlpha > innerAlpha {
 				outlinePixels++
@@ -53,8 +49,7 @@ func checkIcon(t *testing.T, s engine.State, img image.Image, body image.Image, 
 			}
 		}
 	}
-	require.NotZero(t, markPixels, "%s: no visible mark pixel", msg)
-	require.NotZero(t, bodyPixels, "%s: no visible branded C pixel", msg)
+	require.NotZero(t, bodyPixels, "%s: no visible logo pixel", msg)
 	require.NotZero(t, outlinePixels, "%s: no opaque dot outline pixel", msg)
 	require.NotZero(t, statePixels, "%s: no opaque state dot pixel", msg)
 }
@@ -76,31 +71,22 @@ func TestStateColors(t *testing.T) {
 
 func TestTrayIconShowsBrightStateDot(t *testing.T) {
 	t.Parallel()
-	masks := map[int][]byte{16: logoMarkMask16, 32: logoMarkMask32, 36: logoMarkMask36}
 	for _, s := range allStates {
 		require.NotEmpty(t, trayIcon(s), "state %v", s)
 		for _, dark := range []bool{false, true} {
 			bodies := map[int][]byte{16: logoColor16, 32: logoColor32, 36: logoBlack}
-			foregrounds := map[int]color.NRGBA{16: logoGold, 32: logoGold, 36: {A: 0xff}}
 			if dark {
 				bodies[36] = logoWhite
-				foregrounds[36] = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 			}
 			for _, i := range buildIcons(s, dark) {
 				img, err := png.Decode(bytes.NewReader(i.data))
 				require.NoError(t, err)
-				checkIcon(t, s, img, decodePNG(bodies[i.size]), decodePNG(masks[i.size]), foregrounds[i.size], "buildIcons")
+				checkIcon(t, s, img, decodePNG(bodies[i.size]), "buildIcons")
 			}
 		}
 		// The macOS path, whatever platform the tests run on.
-		for _, tc := range []struct {
-			body       []byte
-			foreground color.NRGBA
-		}{
-			{logoBlack, color.NRGBA{A: 0xff}},
-			{logoWhite, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}},
-		} {
-			checkIcon(t, s, composeIcon(tc.body, logoMarkMask36, tc.foreground, stateColors[s]), decodePNG(tc.body), decodePNG(logoMarkMask36), tc.foreground, "mono")
+		for _, body := range [][]byte{logoBlack, logoWhite} {
+			checkIcon(t, s, composeIcon(body, stateColors[s]), decodePNG(body), "mono")
 		}
 	}
 }
@@ -120,16 +106,16 @@ func TestContactSheet(t *testing.T) {
 	rowH := 36 + pad + cell + pad
 	sheet := image.NewNRGBA(image.Rect(0, 0, w, 2*rowH))
 	bars := []struct {
-		bg, foreground color.NRGBA
-		body           []byte
+		bg   color.NRGBA
+		body []byte
 	}{
-		{color.NRGBA{0xe6, 0xe6, 0xe6, 0xff}, color.NRGBA{A: 0xff}, logoBlack},
-		{color.NRGBA{0x2b, 0x2b, 0x2b, 0xff}, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, logoWhite},
+		{color.NRGBA{0xe6, 0xe6, 0xe6, 0xff}, logoBlack},
+		{color.NRGBA{0x2b, 0x2b, 0x2b, 0xff}, logoWhite},
 	}
 	for r, bar := range bars {
 		draw.Draw(sheet, image.Rect(0, r*rowH, w, (r+1)*rowH), image.NewUniform(bar.bg), image.Point{}, draw.Src)
 		for i, s := range states {
-			icon := composeIcon(bar.body, logoMarkMask36, bar.foreground, stateColors[s])
+			icon := composeIcon(bar.body, stateColors[s])
 			x := pad + i*(cell+pad)
 			y := r * rowH
 			draw.Draw(sheet, image.Rect(x, y+pad/2, x+36, y+pad/2+36), icon, image.Point{}, draw.Over)

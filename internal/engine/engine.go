@@ -687,7 +687,7 @@ func (e *Engine) baseline(now time.Time, haveInstall, running, recording, finali
 	case running:
 		return Status{State: StateNoLog, Detail: "Not logging yet. Type /combatlog in game, then fight something — the dot turns green after your first combat.", ReportURL: last}
 	case !haveInstall:
-		return Status{State: StateIdle, Detail: "Can't find WoW. Choose its folder from the menu.", ReportURL: last}
+		return Status{State: StateIdle, Detail: "Can't find WoW. Choose its folder in Sidekick's settings.", ReportURL: last}
 	}
 	return Status{State: StateIdle, Detail: "Waiting for WoW.", ReportURL: last}
 }

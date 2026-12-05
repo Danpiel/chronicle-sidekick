@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://chronicleclassic.com">
-    <img src="branding/SidekickLogo.png" alt="Chronicle Sidekick logo" width="160">
+    <img src="branding/GuildIcon.png" alt="Chain Reaction guild icon" width="160">
   </a>
   <h1>Chronicle Sidekick</h1>
   <p>A small tray app that sends Classic World of Warcraft combat logs to the right Chronicle community.</p>
@@ -16,10 +16,10 @@
 > Combat logs still go to Chronicle; on top of that the fork carries raid loot between the guild site
 > [cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon
 > [Danpiel/ChronicleCompanionForever](https://github.com/Danpiel/ChronicleCompanionForever) (see
-> [Chain Reaction loot](#chain-reaction-loot)). Releases are Windows and Linux only, signed with the fork's own
+> [Chain Reaction guild sync](#chain-reaction-guild-sync)). Releases are Windows and Linux only, signed with the fork's own
 > update key: the fork updates itself from its own releases, never from upstream's.
 
-Sidekick runs on macOS, Windows, and Linux. It starts at login by default and automatically uploads supported combat logs after WoW exits. You can disable start-at-login from the tray menu and manage automatic uploads through **View Settings…**. Each folder's `realmlist.wtf` routes its logs to the correct Chronicle site, using one Chronicle sign-in across all supported communities.
+Sidekick runs on macOS, Windows, and Linux. It starts at login by default and automatically uploads supported combat logs after WoW exits. Everything is set in its settings window (a click on the tray icon opens it; the tray menu keeps only the essentials): **Combat logs** shows the upload status, whether the newest log was picked up, and the switch for automatic uploads; **Guild sync** is the bridge to the guild site; **Game & app** holds the WoW folders, start at login, updates and the interface language (English, or Russian). Each folder's `realmlist.wtf` routes its logs to the correct Chronicle site, using one Chronicle sign-in across all supported communities.
 
 | WoW client | Combat logs | Communities |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ GitHub Releases provides both installed and portable options:
 ## Linux with Wine or Proton
 
 Run the native Linux Sidekick build. If automatic detection misses a launcher-managed
-installation, use **Add WoW folder…** and select the directory containing `WoW.exe`.
+installation, use **Add folder…** on the **Game & app** page and select the directory containing `WoW.exe`.
 Sidekick resolves Wine and Proton game paths using the running process's
 `WINEPREFIX` and `dosdevices` drive mappings, so each running client stays associated
 with its own configured installation. Sidekick needs permission to read the game's
@@ -56,16 +56,30 @@ through Sidekick's versioned local file RPC. The initial RPC surface exposes onl
 for exact filenames, TSV records, retry behavior, processing states, and instance
 links.
 
-## Chain Reaction loot
+## Chain Reaction guild sync
 
-For the guild Chain Reaction, Sidekick also carries raid loot between the guild site
-[cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon ChronicleCompanionForever.
-While connected it fetches the site's soft and hard reserves every minute and writes them to
-`Interface/AddOns/ChronicleCompanionForever/LootSync.lua` in every configured Forever folder that has
-the addon, and uploads the awards the addon saves in `WTF/Account/*/SavedVariables/ChronicleCompanionForever.lua`.
-The guild master and officers connect from the tray's **Лут Chain Reaction** submenu; this sign-in is
-separate from Chronicle's. `-loot-server` or `CR_LOOT_URL` points it at another site for development.
-See [the loot sync contract](docs/cr-loot-sync.md) for the endpoints and file formats.
+For the guild Chain Reaction, Sidekick is the bridge between the guild site [cr.danpiel.net](https://cr.danpiel.net)
+and the WoW Forever addon ChronicleCompanionForever: the game has no internet, so Sidekick carries the data both
+ways. While connected it writes what the site sends to
+`Interface/AddOns/ChronicleCompanionForever/LootSync.lua` in every Forever folder that has the addon (the addon
+reads it at login or /reload), and uploads what the addon saved in
+`WTF/Account/*/SavedVariables/ChronicleCompanionForever.lua`:
+
+| Data | Direction |
+| --- | --- |
+| Soft and hard reserves, loot awards | both ways |
+| Roster changes: joins, leaves, kicks, invites, rank changes | game to site |
+| Guild bank: tabs, gold and the bank log | game to site |
+| The in-game guild calendar | game to site |
+| Upcoming raids and events from the site | site to game |
+
+Each kind has its own switch on the **Guild sync** page; a switch that is off stops both the addon's collecting
+and the transfer on this computer. The guild master and officers connect from the same page; this sign-in is
+separate from Chronicle's. The page also installs or updates the addon in each Forever folder with one click,
+from the newest [release](https://github.com/Danpiel/ChronicleCompanionForever/releases/latest), keeping the
+replaced version in `Interface/ChronicleSidekick-Backup`. `-loot-server` or `CR_LOOT_URL` points it at another
+site for development. See [the loot sync contract](docs/cr-loot-sync.md) and
+[the guild sync contract](docs/cr-guild-sync.md) for the endpoints and file formats.
 
 ## Development
 
@@ -84,12 +98,20 @@ SPARKLE_DIR="$sparkle_dir" \
   go build .
 ```
 
-Windows and Linux builds use `CGO_ENABLED=0`.
+Windows builds are pure Go (`CGO_ENABLED=0`). The settings window is [Gio](https://gioui.org), which needs cgo and
+these libraries on Linux (Debian and Ubuntu package names):
+
+```sh
+sudo apt-get install libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev \n  libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev
+```
+
+A Linux build without cgo still works, with the tray only. `go run ./scripts/ui-screenshot -out shots` draws every page
+of the window with demo data in English and Russian; `-window -lang ru -page guild` opens the live window instead.
 
 ## Releases
 
-Push a semantic version tag such as `v0.1.0`. GitHub Actions tests and publishes the macOS ZIP and DMG, Windows portable and setup executables, Linux tarballs, signed checksums, and the Sparkle appcast.
+Push a semantic version tag such as `v0.1.0`. GitHub Actions tests and publishes the Windows portable and setup executables, the Linux tarballs and the signed checksums.
 
-Production releases require `UPDATE_SIGNING_KEY` and `SPARKLE_PRIVATE_ED_KEY` in GitHub Actions. Keep encrypted offline backups. Losing either private key prevents normal update-key rotation.
+Production releases require `UPDATE_SIGNING_KEY` in GitHub Actions. Keep encrypted offline backups. Losing either private key prevents normal update-key rotation.
 
 The macOS app is ad-hoc signed, not notarized, so Gatekeeper may warn on the first manual installation.

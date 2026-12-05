@@ -1,0 +1,166 @@
+# Chain Reaction guild sync
+
+Sidekick is the bridge between the guild site [cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon
+ChronicleCompanionForever. The addon cannot do HTTP, so Sidekick carries data both ways through files:
+
+```
+site ──GET /api/loot/sync──▶ Sidekick ──LootSync.lua──▶ addon (raids, upcoming events, features)
+site ◀──POST /api/…─────── Sidekick ◀──SavedVariables── addon (loot awards, roster changes, bank, calendar)
+```
+
+This extends [cr-loot-sync.md](cr-loot-sync.md): the same officer sign-in (Bearer token from the device flow),
+the same `LootSync.lua` and the same SavedVariables file. Everything here is additive; `version` stays 1.
+
+Five features can be switched on and off in Sidekick's settings window (all on by default). Sidekick writes the
+switches into `LootSync.lua` so the addon can skip capturing what is switched off, and never uploads a switched-off
+feature:
+
+| Feature    | Direction   | What                                                                    |
+|------------|-------------|-------------------------------------------------------------------------|
+| `loot`     | both        | reserves to the game, awards to the site (cr-loot-sync.md)              |
+| `roster`   | game → site | joins, leaves, kicks, invites, promotions, demotions seen in game chat  |
+| `bank`     | game → site | guild bank tabs' contents, money and transaction log                    |
+| `calendar` | game → site | the in-game guild calendar (guild events and announcements)             |
+| `events`   | site → game | upcoming site events, which an officer can add to the in-game calendar  |
+
+Only data of the site's own guild is accepted: every upload carries the guild name as the game shows it, and the
+site rejects a request whose `guild` is not its guild (`{"error":"wrong_guild"}`, HTTP 422).
+
+## Site → game: `GET /api/loot/sync`
+
+The answer gains `events`, the guild's upcoming events from now to 14 days ahead, soonest first:
+
+```json
+"events": [
+  {"id": "raid-12", "title": "Огненные Недра", "starts": 1796420700, "kind": "raid", "zoneName": "Огненные Недра",
+   "signups": 18, "url": "https://cr.danpiel.net/loot/12", "calendar": false}
+]
+```
+
+- `id` is stable (`raid-<raid id>` for the site's loot raids; other kinds may come later with their own prefix).
+- `kind`: `raid` (the only one so far).
+- `signups`: characters signed up as coming (status yes).
+- `calendar`: whether the in-game calendar the site last received (see below) has an event on the same day
+  starting within 2 hours of `starts`; the addon uses it to offer "add to calendar" only where it is missing.
+
+## Game → site
+
+All three endpoints take the officer token, answer 401/403 like the loot API, take at most 200 entries per
+request, and are idempotent: sending the same body again changes nothing.
+
+### `POST /api/guild/roster`
+
+```json
+{"guild": "Chain Reaction", "events": [
+  {"uid": "Player-1234-0ABC-1796413531-7", "kind": "kick", "name": "Тошка", "actor": "Данпиэль",
+   "rank": "", "at": 1796413531}
+]}
+```
+
+- `kind`: `join`, `leave`, `kick`, `invite`, `promote`, `demote`.
+  - `kick`: `name` was removed by `actor`.
+  - `invite`: `actor` invited `name`; the invitee has not joined yet.
+  - `promote` and `demote`: `actor` changed `name`'s rank to `rank` (the rank's name).
+  - `join` and `leave` have no actor.
+- `name` and `actor` are character names as the game prints them (first name, no realm).
+- `uid` is unique per recording client. Several officers may see the same change: the site treats events of the
+  same `kind` and `name` within 10 minutes as one and keeps the first.
+- The site matches a game `join`, `leave` or `kick` with the roster change its Armory worker notices: it adds the
+  actor and the exact time to that change instead of showing it twice.
+
+Answer: `{"results": [{"uid": "…", "status": "added|merged|exists|rejected", "error": "…"}]}`, in request order.
+`merged` means the event joined one the site already had (from another officer or from the Armory worker).
+
+### `POST /api/guild/bank`
+
+```json
+{"guild": "Chain Reaction", "at": 1796413531, "money": 12345678,
+ "tabs": [{"index": 1, "name": "Расходка", "icon": 133784,
+           "items": [{"slot": 1, "item": 13444, "count": 20, "name": "Major Mana Potion"}]}],
+ "log": [{"uid": "b1-5f3a…", "tab": 1, "kind": "withdraw", "name": "Тошка", "item": 13444,
+          "itemName": "Major Mana Potion", "count": 5, "money": 0, "toTab": 0, "at": 1796410000}]}
+```
+
+- `money` is in copper, `-1` when the client did not see it.
+- `tabs` lists only the tabs the officer could view. Each one replaces the site's copy of that tab when `at` is
+  newer than the copy's; other tabs stay. An empty `items` list means an empty tab.
+- `log` kinds: `deposit`, `withdraw`, `move` (from `tab` to `toTab`), `repair`, `depositMoney`, `withdrawMoney`,
+  `buyTab`. Money entries have `item` 0 and the amount in `money`.
+- The game gives a log entry's age only in whole hours, so `at` is approximate. `uid` is built by the addon from
+  the entry's fields and its hour (see the addon section). The site also treats entries with the same tab, kind,
+  name, item, count and money within 2 hours as one.
+
+Answer: `{"tabs": "updated|stale", "results": [{"uid": "…", "status": "added|exists|rejected", "error": "…"}]}`.
+
+### `POST /api/guild/calendar`
+
+```json
+{"guild": "Chain Reaction", "at": 1796413531, "from": 1796342400, "to": 1798934400,
+ "events": [{"uid": "cal-1796420700-ОН", "title": "ОН рейд", "calendarType": "GUILD_EVENT", "type": "raid",
+             "starts": 1796420700, "creator": "Данпиэль", "description": "Сбор у входа"}]}
+```
+
+- A snapshot: the site replaces the in-game events it has with `starts` between `from` and `to` by these, when
+  `at` is newer than its last calendar snapshot.
+- `calendarType`: `GUILD_EVENT` or `GUILD_ANNOUNCEMENT` (the addon sends no personal, holiday or lockout entries).
+- `type`: `raid`, `dungeon`, `pvp`, `meeting`, `other`.
+
+Answer: `{"status": "updated|stale", "events": 3}`.
+
+## `LootSync.lua` additions
+
+```lua
+ChronicleLootSync = {
+	version = 1, site = "…", guild = "…", generated = 1796413531,
+	features = { loot = true, roster = true, bank = true, calendar = true, events = true },
+	raids = { … },
+	events = {
+		{ id = "raid-12", title = "Огненные Недра", starts = 1796420700, kind = "raid", zoneName = "Огненные Недра",
+		  signups = 18, url = "https://cr.danpiel.net/loot/12", calendar = false },
+	},
+}
+```
+
+With `events` switched off, `events = {}`. The `-- sha256:` line covers raids, events and features, so a change
+of any of them rewrites the file.
+
+## SavedVariables additions
+
+The addon keeps guild data in `ChronicleCompanionForeverDB.guild`, next to `loot` and apart from `collections`:
+
+```lua
+ChronicleCompanionForeverDB.guild = {
+	Version = 1,
+	Counter = 12,
+	Roster = {   -- roster changes, kept 60 days
+		{ Uid = "Player-1234-0ABC-1796413531-7", Kind = "kick", Name = "Тошка", Actor = "Данпиэль", Rank = "",
+		  Guild = "Chain Reaction", At = 1796413531 },
+	},
+	Bank = {     -- the last look at the bank
+		At = 1796413531, Guild = "Chain Reaction", Money = 12345678,
+		Tabs = { { Index = 1, Name = "Расходка", Icon = 133784,
+		           Items = { { Slot = 1, Item = 13444, Count = 20, Name = "Major Mana Potion" } } } },
+	},
+	BankLog = {  -- transaction log entries, kept 60 days
+		{ Uid = "b1-…", Tab = 1, Kind = "withdraw", Name = "Тошка", Item = 13444, ItemName = "Major Mana Potion",
+		  Count = 5, Money = 0, ToTab = 0, At = 1796410000 },
+	},
+	Calendar = { -- the last read of the guild calendar
+		At = 1796413531, Guild = "Chain Reaction", From = 1796342400, To = 1798934400,
+		Events = { { Uid = "cal-1796420700-ОН", Title = "ОН рейд", CalendarType = "GUILD_EVENT", Type = "raid",
+		             Starts = 1796420700, Creator = "Данпиэль", Description = "Сбор у входа" } },
+	},
+}
+```
+
+- Field names are as above; Sidekick maps them to the JSON names of the endpoints (lower camel case).
+- `Bank.Tabs` holds only tabs the player could view. `Bank.Money` is -1 when unknown.
+- `Bank`, `Calendar` and `Roster` are what the player saw; another officer's addon may have seen more.
+
+## Sidekick
+
+- Reads `guild` from every account's SavedVariables, like `loot.Awards`, when the file changes.
+- Roster events and bank log entries are uploaded once per uid, and again only when their fields change.
+- The bank and the calendar are uploaded when their `At` is newer than the one uploaded last.
+- It remembers what it sent in the same ledger as the loot awards, keyed apart.
+- The settings window shows, per feature, what went out and came in last and when.

@@ -12,7 +12,6 @@ import (
 
 func TestEncodeDeterministicAndDecodable(t *testing.T) {
 	t.Parallel()
-	// Wide enough that the raw data spans several stored deflate blocks.
 	img := image.NewNRGBA(image.Rect(0, 0, 300, 90))
 	for y := 0; y < 90; y++ {
 		for x := 0; x < 300; x++ {
@@ -29,25 +28,26 @@ func TestEncodeDeterministicAndDecodable(t *testing.T) {
 	require.Equal(t, img.Pix, nrgba.Pix)
 }
 
-func TestThreeDotMarkAndBrandedCAreSeparate(t *testing.T) {
+func TestGuildIconScalesAndKeepsItsShape(t *testing.T) {
 	t.Parallel()
-	l := loadLogo("../../branding/SidekickLogo.png")
-	mask := l.renderMarkMask(36)
-	body := l.renderBody(36, color.NRGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 255})
-	markPixels, bodyPixels := 0, 0
-	for y := 0; y < 36; y++ {
-		for x := 0; x < 36; x++ {
-			m := mask.NRGBAAt(x, y)
-			b := body.NRGBAAt(x, y)
-			if m.A == 255 {
-				markPixels++
-			}
-			if b.A == 255 {
-				bodyPixels++
-				require.Equal(t, color.NRGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 255}, b)
-			}
+	logo := loadLogo("../../branding/GuildIcon.png")
+	for _, size := range []int{16, 32, 36} {
+		img := scale(logo, size)
+		require.Equal(t, image.Rect(0, 0, size, size), img.Bounds())
+		center := img.NRGBAAt(size/2, size/2)
+		require.NotZero(t, center.A, "the icon's middle is drawn at %d px", size)
+	}
+	mono := silhouette(scale(logo, 36), color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	opaque, clear := 0, 0
+	for i := 3; i < len(mono.Pix); i += 4 {
+		require.Equal(t, []uint8{255, 255, 255}, mono.Pix[i-3:i])
+		switch mono.Pix[i] {
+		case 255:
+			opaque++
+		case 0:
+			clear++
 		}
 	}
-	require.NotZero(t, markPixels)
-	require.NotZero(t, bodyPixels)
+	require.NotZero(t, opaque, "the silhouette has a body")
+	require.NotZero(t, clear, "the silhouette keeps the round outline's transparent corners")
 }

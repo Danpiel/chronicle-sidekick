@@ -1,0 +1,200 @@
+// Package ui is Sidekick's settings window: a dark, flat window in the guild site's colours, drawn with Gio
+// (GPU, pure Go on Windows, no browser engine). It has three pages: combat logs, guild sync, and game & app.
+//
+// The window holds no settings of its own. The app gives it a State snapshot to draw and an Actions value to call;
+// after any change the app calls Window.Refresh and the window asks for a fresh State. Actions are called on their
+// own goroutine, so they may block (dialogs, network).
+package ui
+
+import "time"
+
+// Page is one of the window's pages.
+type Page int
+
+// The window's pages, in sidebar order.
+const (
+	PageLogs Page = iota
+	PageGuild
+	PageApp
+)
+
+// State is everything the window shows.
+type State struct {
+	Lang          string // i18n language code
+	Version       string // the running version, "dev" for a development build
+	UpdateVersion string // a newer release, "" when up to date
+	Updating      bool
+	StartAtLogin  bool
+
+	Chronicle  Chronicle
+	Engine     Engine
+	AutoUpload bool // upload automatically when the game closes (the local switch)
+	ReportURL  string
+	Folders    []Folder
+	Game       Game
+
+	Guild Guild
+}
+
+// Game is the Launch game button on the Combat logs page.
+type Game struct {
+	Dir      string // the WoW folder the button starts; "" hides the button
+	Running  bool   // the game is running, so there is nothing to start
+	Starting bool   // a launch is under way: Battle.net may still be signing in
+}
+
+// Chronicle is the sign-in to Chronicle, which receives the combat logs.
+type Chronicle struct {
+	Connected bool
+	Pairing   bool   // a browser sign-in is waiting
+	Code      string // the code shown while pairing
+	Message   string // the last sign-in outcome, in English from the app; shown under the account
+	Site      string // the host logs go to, e.g. forever.chronicleclassic.com
+}
+
+// EngineState mirrors engine.State: what the uploader is doing.
+type EngineState int
+
+// The uploader's states, in engine.State's order.
+const (
+	EngineIdle EngineState = iota
+	EngineNoLog
+	EngineWaiting
+	EngineRecording
+	EngineFinalizing
+	EngineUploading
+	EngineUploaded
+	EngineReconnect
+)
+
+// Engine is the uploader's status.
+type Engine struct {
+	State  EngineState
+	Detail string // the engine's English sentence; translated when the language has it
+}
+
+// Folder is one watched WoW installation.
+type Folder struct {
+	Path    string
+	Flavor  string // the flavor folder or realm, e.g. _forever_
+	Client  string // what client it is, e.g. "WoW Forever"
+	Format  string // the Chronicle log format, one of Formats' values
+	Formats []Option
+	Sites   []Link // Chronicle communities of this client
+	Log     *LogFile
+	Forever bool // a WoW Forever client: the guild addon belongs here
+	Addon   Addon
+}
+
+// Option is a choice in a list: its value and label.
+type Option struct{ Value, Label string }
+
+// Link is a labelled URL.
+type Link struct{ Label, URL string }
+
+// LogFile is the newest combat log in a folder.
+type LogFile struct {
+	Name     string
+	Size     int64
+	Modified time.Time
+	Uploaded int64 // bytes Sidekick has uploaded of it; -1 when it never saw it
+}
+
+// Addon is the guild addon in one Forever install.
+type Addon struct {
+	Installed bool
+	Version   string
+	Dev       bool // a development copy (link or git checkout): never replaced
+	Busy      bool
+	Err       string
+}
+
+// GuildConn is the state of the sign-in to the guild site.
+type GuildConn int
+
+// The guild sign-in's states.
+const (
+	GuildDisconnected GuildConn = iota
+	GuildPairing
+	GuildConnected
+	GuildNotOfficer
+	GuildError
+)
+
+// Guild is the bridge to the guild site.
+type Guild struct {
+	Server        string // the site's host, e.g. cr.danpiel.net
+	Conn          GuildConn
+	Name          string // who is signed in
+	Code          string // the code shown while pairing
+	Err           string // the last error, English
+	LastSync      time.Time
+	Features      []Feature
+	AddonLatest   string // the newest addon release, "" while unknown
+	AddonChecking bool
+}
+
+// Feature is one thing the bridge carries, with its switch and what it moved last.
+type Feature struct {
+	Key   string // loot, roster, bank, calendar, events
+	On    bool
+	At    time.Time // when data last moved; zero when never
+	Count int
+	Note  string
+	Err   string
+}
+
+// Actions are what the window can ask the app to do.
+type Actions interface {
+	SetLanguage(lang string)
+	SetStartAtLogin(on bool)
+	InstallUpdate()
+	OpenDiagnostics()
+	OpenURL(url string)
+
+	ConnectChronicle()
+	CancelChronicle()
+	DisconnectChronicle()
+	ChronicleSettings()
+	UploadNow()
+	SetAutoUpload(on bool)
+	LaunchGame()
+
+	AddFolder()
+	DetectFolders()
+	RemoveFolder(path string)
+	SetFormat(path, format string)
+
+	ConnectGuild()
+	CancelGuild()
+	DisconnectGuild()
+	SyncGuild()
+	SetFeature(key string, on bool)
+	InstallAddon(path string)
+}
+
+// NoActions does nothing; it stands in for the app where the window is only drawn.
+type NoActions struct{}
+
+func (NoActions) SetLanguage(string)       {}
+func (NoActions) SetStartAtLogin(bool)     {}
+func (NoActions) InstallUpdate()           {}
+func (NoActions) OpenDiagnostics()         {}
+func (NoActions) OpenURL(string)           {}
+func (NoActions) ConnectChronicle()        {}
+func (NoActions) CancelChronicle()         {}
+func (NoActions) DisconnectChronicle()     {}
+func (NoActions) ChronicleSettings()       {}
+func (NoActions) UploadNow()               {}
+func (NoActions) SetAutoUpload(bool)       {}
+func (NoActions) LaunchGame()              {}
+func (NoActions) AddFolder()               {}
+func (NoActions) DetectFolders()           {}
+func (NoActions) RemoveFolder(string)      {}
+func (NoActions) SetFormat(string, string) {}
+func (NoActions) ConnectGuild()            {}
+func (NoActions) CancelGuild()             {}
+func (NoActions) DisconnectGuild()         {}
+func (NoActions) SyncGuild()               {}
+func (NoActions) SetFeature(string, bool)  {}
+func (NoActions) InstallAddon(string)      {}
