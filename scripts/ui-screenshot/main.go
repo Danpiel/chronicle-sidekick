@@ -118,11 +118,16 @@ func demo(lang string, now time.Time) ui.State {
 		Lang:         lang,
 		Version:      "0.22.0",
 		StartAtLogin: true,
-		Chronicle:    ui.Chronicle{Connected: true, Site: "forever.chronicleclassic.com"},
-		Engine:       ui.Engine{State: ui.EngineIdle, Detail: "Waiting for WoW."},
-		Game:         ui.Game{Dir: `E:\World of Warcraft\_forever_`},
-		AutoUpload:   true,
-		ReportURL:    "https://forever.chronicleclassic.com/reports/demo",
+		Chronicle: ui.Chronicle{
+			Target:    ui.TargetForeverLogs,
+			Targets:   []ui.Option{{Value: ui.TargetForeverLogs, Label: "Forever Logs"}, {Value: ui.TargetChronicle, Label: "Chronicle"}},
+			Connected: true, Site: "foreverlogs.gg", User: "Danpiel", Guild: "5",
+			Guilds: []ui.Option{{Value: "0", Label: i18n.T(lang, "flogs.personal")}, {Value: "5", Label: "Chain Reaction"}},
+		},
+		Engine:     ui.Engine{State: ui.EngineIdle, Detail: "Waiting for WoW."},
+		Game:       ui.Game{Dir: `E:\World of Warcraft\_forever_`},
+		AutoUpload: true,
+		ReportURL:  "https://foreverlogs.gg/reports/3228",
 		Folders: []ui.Folder{
 			{
 				Path:    `E:\World of Warcraft\_forever_`,
@@ -130,7 +135,7 @@ func demo(lang string, now time.Time) ui.State {
 				Client:  "WoW Forever",
 				Format:  "v22-cleu",
 				Formats: formats,
-				Sites:   []ui.Link{{Label: "forever.chronicleclassic.com", URL: "https://forever.chronicleclassic.com"}},
+				Sites:   []ui.Link{{Label: "foreverlogs.gg", URL: "https://foreverlogs.gg"}},
 				Log: &ui.LogFile{
 					Name:     `E:\World of Warcraft\_forever_\Logs\WoWCombatLog-120526_201455.txt`,
 					Size:     48*mb + 210*1024,

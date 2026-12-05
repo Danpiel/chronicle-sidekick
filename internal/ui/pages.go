@@ -94,8 +94,13 @@ func (u *UI) statusCard(gtx C, s State) D {
 	})
 }
 
+// chronicleCard is the site logs go to, Forever Logs or Chronicle, and the sign-in to it.
 func (u *UI) chronicleCard(gtx C, s State) D {
 	L, ch := s.Lang, s.Chronicle
+	k := "chronicle."
+	if ch.Target == TargetForeverLogs {
+		k = "flogs."
+	}
 	var status layout.Widget
 	switch {
 	case ch.Connected:
@@ -107,38 +112,64 @@ func (u *UI) chronicleCard(gtx C, s State) D {
 	}
 	return u.card(gtx, func(gtx C) D {
 		body := []layout.Widget{
-			func(gtx C) D { return u.cardTitle(gtx, i18n.T(L, "chronicle.title"), status) },
+			func(gtx C) D { return u.cardTitle(gtx, i18n.T(L, k+"title"), status) },
+		}
+		if len(ch.Targets) > 1 {
+			body = append(body, func(gtx C) D {
+				return u.settingRow(gtx, i18n.T(L, "upload.target"), i18n.T(L, "upload.targetDesc"), nil, func(gtx C) D {
+					return u.segmented(gtx, "chr:target", ch.Targets, ch.Target, u.act.SetTarget)
+				})
+			}, hline)
 		}
 		switch {
 		case ch.Connected:
-			body = append(body,
-				func(gtx C) D { return u.para(gtx, i18n.T(L, "chronicle.connectedText", ch.Site)) },
-				func(gtx C) D {
-					return row(gtx, 8,
-						func(gtx C) D {
-							return u.button(gtx, "chr:settings", btnSecondary, i18n.T(L, "chronicle.settings"), true, u.act.ChronicleSettings)
-						},
-						func(gtx C) D {
-							return u.button(gtx, "chr:disconnect", btnDanger, i18n.T(L, "chronicle.disconnect"), true, u.act.DisconnectChronicle)
-						},
-					)
-				})
+			text := i18n.T(L, k+"connectedText", ch.Site)
+			if ch.Target == TargetForeverLogs && ch.User != "" {
+				text = i18n.T(L, "flogs.connectedAs", ch.User, ch.Site)
+			}
+			body = append(body, func(gtx C) D { return u.para(gtx, text) })
+			if ch.Target == TargetForeverLogs && len(ch.Guilds) > 0 {
+				body = append(body,
+					func(gtx C) D {
+						return row(gtx, 8,
+							func(gtx C) D { return u.text(gtx, 12.5, font.SemiBold, colDim, i18n.T(L, "flogs.guild")) },
+							func(gtx C) D { return u.dropdown(gtx, "chr:guild", ch.Guilds, ch.Guild, u.act.SetGuild) },
+						)
+					},
+					func(gtx C) D {
+						if !u.open["chr:guild"] {
+							return D{}
+						}
+						return u.dropdownList(gtx, "chr:guild", ch.Guilds, ch.Guild, u.act.SetGuild)
+					})
+			}
+			body = append(body, func(gtx C) D {
+				return row(gtx, 8,
+					func(gtx C) D {
+						return u.button(gtx, "chr:settings", btnSecondary, i18n.T(L, k+"settings"), true, u.act.ChronicleSettings)
+					},
+					func(gtx C) D {
+						return u.button(gtx, "chr:disconnect", btnDanger, i18n.T(L, "chronicle.disconnect"), true, u.act.DisconnectChronicle)
+					},
+				)
+			})
 		case ch.Pairing:
 			body = append(body,
-				func(gtx C) D { return u.para(gtx, i18n.T(L, "chronicle.pairingText")) },
+				func(gtx C) D { return u.para(gtx, i18n.T(L, k+"pairingText")) },
 				func(gtx C) D {
-					return row(gtx, 12,
-						func(gtx C) D { return u.code(gtx, ch.Code) },
-						func(gtx C) D {
-							return u.button(gtx, "chr:cancel", btnSecondary, i18n.T(L, "common.cancel"), true, u.act.CancelChronicle)
-						},
-					)
+					cancel := func(gtx C) D {
+						return u.button(gtx, "chr:cancel", btnSecondary, i18n.T(L, "common.cancel"), true, u.act.CancelChronicle)
+					}
+					if ch.Code == "" {
+						return cancel(gtx)
+					}
+					return row(gtx, 12, func(gtx C) D { return u.code(gtx, ch.Code) }, cancel)
 				})
 		default:
 			body = append(body,
-				func(gtx C) D { return u.para(gtx, i18n.T(L, "chronicle.disconnectedText")) },
+				func(gtx C) D { return u.para(gtx, i18n.T(L, k+"disconnectedText")) },
 				func(gtx C) D {
-					return u.button(gtx, "chr:connect", btnPrimary, i18n.T(L, "chronicle.connect"), true, u.act.ConnectChronicle)
+					return u.button(gtx, "chr:connect", btnPrimary, i18n.T(L, k+"connect"), true, u.act.ConnectChronicle)
 				})
 		}
 		if ch.Message != "" {
@@ -155,7 +186,7 @@ func (u *UI) autoUploadCard(gtx C, s State) D {
 			func(gtx C) D { return u.cardTitle(gtx, i18n.T(L, "logs.autoTitle"), nil) },
 			func(gtx C) D {
 				var status layout.Widget
-				if s.Chronicle.Connected {
+				if s.Chronicle.Connected && s.Chronicle.Target != TargetForeverLogs {
 					status = func(gtx C) D {
 						return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
 							return u.link(gtx, "logs:autoSettings", i18n.T(L, "logs.autoSettings"), u.act.ChronicleSettings)

@@ -22,6 +22,7 @@ import (
 	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
 	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
 	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
 	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
@@ -163,6 +164,7 @@ func run() error {
 		addonBusy: map[string]bool{},
 		addonErr:  map[string]string{},
 	}
+	a.flogs = newForeverLogsSession()
 	a.lang.Store(i18n.Normalize(st.Get().Language))
 	if !*stateDebug {
 		a.win = ui.NewWindow("Chronicle Sidekick", a.uiState, a)
@@ -206,8 +208,12 @@ func run() error {
 		CaptureForeverScouting: a.captureForeverScouting,
 		AppendGroupKey:         a.appendGroupKey,
 		CompanionRPC:           a.companionRPCEnabled,
-		Token:                  a.cachedToken,
+		Token:                  a.engineToken,
+		Service:                a.serviceName,
 		Upload: func(ctx context.Context, _ string, req engine.UploadRequest) (upload.Result, error) {
+			if req.BaseURL == flogs.BaseURL {
+				return a.uploadForeverLogs(ctx, req)
+			}
 			token, err := a.accessToken(ctx)
 			if err != nil {
 				return upload.Result{}, err
@@ -229,6 +235,9 @@ func run() error {
 			return c.Upload(ctx, req.Path, req.SourceID, req.Size)
 		},
 		Reprocess: func(ctx context.Context, _ string, baseURL, logID string) error {
+			if baseURL == flogs.BaseURL {
+				return errors.New("Forever Logs has no reprocessing")
+			}
 			token, err := a.accessToken(ctx)
 			if err != nil {
 				return err
@@ -237,6 +246,9 @@ func run() error {
 			return c.Reprocess(ctx, logID)
 		},
 		Processing: func(ctx context.Context, _ string, baseURL, logID string) (upload.ProcessingResult, error) {
+			if baseURL == flogs.BaseURL {
+				return upload.ProcessingResult{State: "complete"}, nil
+			}
 			token, err := a.accessToken(ctx)
 			if err != nil {
 				return upload.ProcessingResult{}, err
@@ -248,6 +260,9 @@ func run() error {
 		// never seen. A server without the route answers 404, which reads as
 		// "has nothing", and the log is uploaded as before.
 		Lookup: func(ctx context.Context, _ string, baseURL, sourceID string) (upload.Have, error) {
+			if baseURL == flogs.BaseURL {
+				return upload.Have{}, nil // the site cannot be asked; the local ledger is all there is
+			}
 			token, err := a.accessToken(ctx)
 			if err != nil {
 				return upload.Have{}, err
@@ -357,8 +372,11 @@ func (a *app) captureSidekickStorage(install wowdir.Install) bool {
 	return logFormatForInstall(install, a.store.Get().WoWLogFormats).IncludesSidekickStorage()
 }
 
+// captureForeverScouting: the collections artifact is Chronicle's; Forever Logs takes the combat log only, and
+// draining the addon's collections for it would lose them.
 func (a *app) captureForeverScouting(install wowdir.Install) bool {
-	return logFormatForInstall(install, a.store.Get().WoWLogFormats) == logformat.LogFormatV22Cleu
+	st := a.store.Get()
+	return uploadTarget(st) == ui.TargetChronicle && logFormatForInstall(install, st.WoWLogFormats) == logformat.LogFormatV22Cleu
 }
 
 func (a *app) appendGroupKey(install wowdir.Install, path string) string {
@@ -521,6 +539,7 @@ func (a *app) installs() []wowdir.Install {
 			}
 		}
 	}
+	forever := uploadTarget(st) == ui.TargetForeverLogs
 	for i := range found {
 		switch logFormatForInstall(found[i], st.WoWLogFormats) {
 		case logformat.LogFormat112aCcAddon:
@@ -528,7 +547,10 @@ func (a *app) installs() []wowdir.Install {
 		case logformat.LogFormatHermesproxy1142Cc, logformat.LogFormat243CcAddon, logformat.LogFormat335aCcAddon:
 			found[i].LogGlobs = wowdir.WoWCombatLogGlobs(found[i].Dir)
 		}
-		if a.uploadOverride != "" {
+		switch {
+		case forever:
+			found[i].BaseURL = flogs.BaseURL
+		case a.uploadOverride != "":
 			found[i].BaseURL = a.uploadOverride
 		}
 	}

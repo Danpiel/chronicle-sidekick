@@ -85,6 +85,15 @@ type State struct {
 	// CRFeaturesOff lists the guild sync features (crloot.Feature*) switched
 	// off on this computer; every other feature is on.
 	CRFeaturesOff []string `json:"cr_features_off,omitempty"`
+	// UploadTarget is where combat logs go: "foreverlogs" (Forever Logs, the default
+	// when empty) or "chronicle".
+	UploadTarget string `json:"upload_target,omitempty"`
+	// ForeverLogsGuildID files Forever Logs reports under this guild; 0 is a
+	// personal log. ForeverLogsGuildSet tells a chosen personal log from never chosen.
+	ForeverLogsGuildID  int64 `json:"foreverlogs_guild_id,omitempty"`
+	ForeverLogsGuildSet bool  `json:"foreverlogs_guild_set,omitempty"`
+	// ForeverLogsGuilds are the signed-in account's guilds on Forever Logs, as last read.
+	ForeverLogsGuilds []ForeverLogsGuild `json:"foreverlogs_guilds,omitempty"`
 }
 
 // EffectiveConfig returns the valid config currently applied. Older state files
@@ -414,6 +423,38 @@ func SaveCRLootCredentials(value string) error {
 // DeleteCRLootCredentials removes the loot sign-in.
 func DeleteCRLootCredentials() error {
 	err := keyring.Delete(keyringService, crLootKeyringUser)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// ForeverLogsGuild is a guild the Forever Logs account belongs to.
+type ForeverLogsGuild struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// foreverLogsKeyringUser is the keychain entry of the Forever Logs sign-in.
+const foreverLogsKeyringUser = "foreverlogs"
+
+// LoadForeverLogsCredentials reads the Forever Logs sign-in, or "" when there is none.
+func LoadForeverLogsCredentials() (string, error) {
+	value, err := keyring.Get(keyringService, foreverLogsKeyringUser)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", nil
+	}
+	return value, err
+}
+
+// SaveForeverLogsCredentials stores the Forever Logs sign-in.
+func SaveForeverLogsCredentials(value string) error {
+	return keyring.Set(keyringService, foreverLogsKeyringUser, value)
+}
+
+// DeleteForeverLogsCredentials removes the Forever Logs sign-in.
+func DeleteForeverLogsCredentials() error {
+	err := keyring.Delete(keyringService, foreverLogsKeyringUser)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}

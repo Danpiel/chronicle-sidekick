@@ -23,6 +23,7 @@ import (
 	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
 	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
 	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
 	"github.com/Emyrk/chronicle-sidekick/internal/pair"
@@ -73,6 +74,12 @@ type app struct {
 	pairCode      string             // device code shown while the pairing is waiting
 	pairMsg       string             // last pairing outcome, shown until the next attempt
 	launching     bool               // a Launch game request is waiting for the game to appear
+
+	// flogs is the sign-in to Forever Logs; flogsPairing is set while its browser sign-in runs.
+	flogs        *flogs.Session
+	flogsPairing bool
+	flogsCancel  context.CancelFunc
+	flogsMsg     string // the last sign-in outcome, shown until the next attempt
 
 	authMu      sync.Mutex
 	token       *oauth2.Token
@@ -183,6 +190,7 @@ func (a *app) onReady(ctx context.Context) {
 	if a.loot != nil {
 		go a.loot.Run(ctx)
 	}
+	go a.refreshForeverLogsGuilds(ctx)
 
 	go func() {
 		for {
@@ -266,7 +274,8 @@ func (a *app) reportStatus(ctx context.Context) {
 }
 
 func (a *app) reportStatusOnce(ctx context.Context) {
-	if a.cachedToken() == "" {
+	// The status goes to Chronicle, which has nothing to do with uploads to Forever Logs.
+	if a.cachedToken() == "" || a.target() != ui.TargetChronicle {
 		return
 	}
 	token, err := a.accessToken(ctx)

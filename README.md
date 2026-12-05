@@ -13,7 +13,8 @@
 </div>
 
 > **This is the Chain Reaction fork** of [Emyrk/chronicle-sidekick](https://github.com/Emyrk/chronicle-sidekick).
-> Combat logs still go to Chronicle; on top of that the fork carries raid loot between the guild site
+> Combat logs go to [Forever Logs](https://foreverlogs.gg) by default (Chronicle stays one switch away, see
+> [Forever Logs](#forever-logs)); on top of that the fork carries raid loot between the guild site
 > [cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon
 > [Danpiel/ChronicleCompanionForever](https://github.com/Danpiel/ChronicleCompanionForever) (see
 > [Chain Reaction guild sync](#chain-reaction-guild-sync)). Releases are Windows and Linux only, signed with the fork's own
@@ -30,6 +31,22 @@ Sidekick runs on macOS, Windows, and Linux. It starts at login by default and au
 | Wrath 3.3.5a | `Logs/WoWCombatLog.txt` | ChromieCraft, Warmane |
 
 Legacy `realmlist.wtf` locations beside `Wow.exe` and under `Data/<locale>/` are supported.
+
+## Forever Logs
+
+The **Upload to** switch on the Combat logs page picks where logs go: **Forever Logs** (foreverlogs.gg, the WoW Forever
+log site, the default) or **Chronicle**. With Forever Logs:
+
+- **Sign in to Forever Logs** opens the site's own desktop sign-in in the browser, the one its Uploader uses (OAuth with
+  PKCE, the answer comes back to a listener on 127.0.0.1). Sidekick keeps only the rotating refresh token, in the system
+  keychain; access tokens live in memory for an hour.
+- Every combat log becomes one public report, named after the guild (or "WoW Forever") and the time the log was
+  started. The site has no appending, so each log is sent whole, gzipped (the site takes up to 100 MB), when the game
+  closes or on Upload now.
+- **Reports go to** files the reports under one of the account's guilds on the site; with a single guild it is
+  picked, and "Personal log" files them under no guild.
+- Only WoW Forever logs are sent; other clients' logs need Chronicle. Chronicle's extras for WoW Forever (the
+  collections artifact and the status Sidekick reports to Chronicle) are off while Forever Logs is chosen.
 
 ## Downloads
 

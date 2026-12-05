@@ -11,6 +11,7 @@ import (
 
 	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
 	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
 	"github.com/Emyrk/chronicle-sidekick/internal/store"
@@ -91,6 +92,8 @@ func (a *app) buildState() ui.State {
 		Game:          ui.Game{Running: gameRunning(status.State), Starting: a.launching},
 		ReportURL:     status.ReportURL,
 		Chronicle: ui.Chronicle{
+			Target:  uploadTarget(st),
+			Targets: targetOptions(l),
 			Pairing: a.pairing,
 			Code:    a.pairCode,
 			Message: a.pairMsg,
@@ -100,7 +103,12 @@ func (a *app) buildState() ui.State {
 	a.mu.Unlock()
 	s.StartAtLogin = autostart.Enabled()
 	s.AutoUpload = !st.AutoUploadOff
-	s.Chronicle.Connected = a.cachedToken() != "" && status.State != engine.StateReconnect && !s.Chronicle.Pairing
+	if s.Chronicle.Target == ui.TargetForeverLogs {
+		a.foreverLogsState(l, st, &s.Chronicle)
+		s.Chronicle.Connected = s.Chronicle.Connected && status.State != engine.StateReconnect
+	} else {
+		s.Chronicle.Connected = a.cachedToken() != "" && status.State != engine.StateReconnect && !s.Chronicle.Pairing
+	}
 
 	formats := make([]ui.Option, 0, len(logformat.SidekickFormats()))
 	for _, f := range logformat.SidekickFormats() {
@@ -145,7 +153,7 @@ func (a *app) buildState() ui.State {
 		}
 		s.Folders = append(s.Folders, f)
 	}
-	// Logs go to each folder's own Chronicle site; the sign-in server is only the fallback for an empty list.
+	// Logs go to each folder's own site; the sign-in server is only the fallback for an empty list.
 	var sites []string
 	for _, f := range s.Folders {
 		for _, l := range f.Sites {
@@ -236,16 +244,41 @@ func (a *app) OpenDiagnostics() {
 
 func (a *app) OpenURL(u string) { openURL(u) }
 
-func (a *app) ConnectChronicle() { a.connect(a.ctx) }
+// ConnectChronicle signs in to the chosen site; the Chronicle* actions all follow the upload target.
+func (a *app) ConnectChronicle() {
+	if a.target() == ui.TargetForeverLogs {
+		a.connectForeverLogs(a.ctx)
+		return
+	}
+	a.connect(a.ctx)
+}
 
-func (a *app) CancelChronicle() { a.cancelPairing() }
+func (a *app) CancelChronicle() {
+	if a.target() == ui.TargetForeverLogs {
+		a.cancelForeverLogs()
+		return
+	}
+	a.cancelPairing()
+}
 
 func (a *app) DisconnectChronicle() {
-	a.disconnect(a.ctx)
+	if a.target() == ui.TargetForeverLogs {
+		a.disconnectForeverLogs(a.ctx)
+	} else {
+		a.disconnect(a.ctx)
+	}
 	a.render()
 }
 
+func (a *app) SetTarget(target string) { a.setTarget(target) }
+
+func (a *app) SetGuild(id string) { a.setForeverLogsGuild(id) }
+
 func (a *app) ChronicleSettings() {
+	if a.target() == ui.TargetForeverLogs {
+		openURL(flogs.BaseURL)
+		return
+	}
 	a.viewSettings(a.ctx, openURL)
 	a.mu.Lock()
 	missing := a.settingsURL == ""

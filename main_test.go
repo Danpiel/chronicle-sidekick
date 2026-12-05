@@ -19,6 +19,7 @@ import (
 
 	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
 	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
 	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
 	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
 	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
@@ -309,6 +310,7 @@ func TestViewSettingsRefreshesStatusAndConfigBeforeOpening(t *testing.T) {
 	t.Parallel()
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, err)
+	require.NoError(t, st.Update(func(s *store.State) { s.UploadTarget = ui.TargetChronicle }))
 
 	config := sidekick.DefaultConfig()
 	config.Archive.RetentionDays = 30
@@ -586,6 +588,7 @@ func TestInstallsReturnsAllConfiguredWoWFolders(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.Update(func(s *store.State) {
 		s.WoWPaths = []string{capy, warmane, capy}
+		s.UploadTarget = ui.TargetChronicle
 	}))
 
 	a := &app{store: st, layout: tenant.DefaultLayout}
@@ -633,6 +636,7 @@ func TestInstallsRereadsChangedRealmlist(t *testing.T) {
 	require.NoError(t, st.Update(func(s *store.State) {
 		s.WoWPaths = []string{dir}
 		s.WoWPathsSet = true
+		s.UploadTarget = ui.TargetChronicle
 	}))
 	a := &app{store: st, layout: tenant.DefaultLayout}
 
@@ -687,6 +691,7 @@ func TestCaptureForeverScoutingUsesOnlyV22Format(t *testing.T) {
 	require.NoError(t, err)
 	install := wowdir.Install{Dir: filepath.Join(root, "wow")}
 	require.NoError(t, st.Update(func(s *store.State) {
+		s.UploadTarget = ui.TargetChronicle
 		s.WoWLogFormats = map[string]logformat.LogFormat{
 			sidekick.DirectoryID(install.Dir): logformat.LogFormatV22Cleu,
 		}
@@ -784,6 +789,7 @@ func TestBuildStateShowsFoldersLogsAndSettings(t *testing.T) {
 		s.Language = "ru"
 		s.AutoUploadOff = true
 		s.CRFeaturesOff = []string{crloot.FeatureBank}
+		s.UploadTarget = ui.TargetChronicle
 	}))
 	// The sign-in server is legacy; the Forever folder uploads to its own site, which the Chronicle card names.
 	a := &app{store: st, layout: tenant.DefaultLayout, server: "https://legacy.chronicleclassic.com"}
@@ -827,4 +833,49 @@ func TestLootFeaturesFollowTheSwitches(t *testing.T) {
 
 	a.SetFeature(crloot.FeatureBank, true)
 	require.Equal(t, []string{crloot.FeatureEvents}, st.Get().CRFeaturesOff)
+}
+
+func TestBuildStateUploadsToForeverLogsByDefault(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.json"))
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".flavor.info"), []byte("Product Flavor!STRING:0\nwowf\n"), 0o644))
+	require.NoError(t, st.Update(func(s *store.State) {
+		s.WoWPaths = []string{dir}
+		s.WoWPathsSet = true
+	}))
+	stored := ""
+	a := &app{store: st, layout: tenant.DefaultLayout, server: "https://legacy.chronicleclassic.com"}
+	a.flogs = &flogs.Session{Client: &flogs.Client{}, Keychain: flogs.Keychain{
+		Load:   func() (string, error) { return stored, nil },
+		Save:   func(v string) error { stored = v; return nil },
+		Delete: func() error { stored = ""; return nil },
+	}}
+	a.lang.Store(i18n.English)
+
+	s := a.buildState()
+	require.Equal(t, ui.TargetForeverLogs, s.Chronicle.Target)
+	require.Len(t, s.Chronicle.Targets, 2)
+	require.False(t, s.Chronicle.Connected)
+	require.Equal(t, "foreverlogs.gg", s.Chronicle.Site)
+	require.Equal(t, flogs.BaseURL, a.installs()[0].BaseURL, "every folder uploads to Forever Logs")
+	require.Empty(t, a.engineToken())
+	require.False(t, a.captureForeverScouting(a.installs()[0]), "Chronicle's collections artifact is not drained for Forever Logs")
+
+	stored = `{"refresh_token":"r","user_id":7,"username":"Danpiel","signed_in_at":"2026-12-06T00:00:00Z"}`
+	a.flogs = &flogs.Session{Client: &flogs.Client{}, Keychain: a.flogs.Keychain}
+	require.NoError(t, st.Update(func(s *store.State) {
+		s.ForeverLogsGuilds = []store.ForeverLogsGuild{{ID: 5, Name: "Chain Reaction"}}
+	}))
+	s = a.buildState()
+	require.True(t, s.Chronicle.Connected)
+	require.Equal(t, "Danpiel", s.Chronicle.User)
+	require.Equal(t, "5", s.Chronicle.Guild, "the only guild is picked")
+	require.Len(t, s.Chronicle.Guilds, 2, "a personal log and the guild")
+	require.NotEmpty(t, a.engineToken())
+
+	require.NoError(t, st.Update(func(s *store.State) { s.UploadTarget = ui.TargetChronicle }))
+	require.Equal(t, "https://forever.chronicleclassic.com", a.installs()[0].BaseURL)
+	require.Empty(t, a.engineToken(), "no Chronicle sign-in")
 }

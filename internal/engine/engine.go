@@ -103,7 +103,9 @@ type Config struct {
 	Notify func(title, message string)
 	// OnStatus is called when the status changes.
 	OnStatus func(Status)
-	Logger   *slog.Logger
+	// Service names the site logs go to in status texts and notifications; nil or "" is Chronicle.
+	Service func() string
+	Logger  *slog.Logger
 	// Version is written to ChronicleCompanion's local RPC heartbeat.
 	Version string
 
@@ -120,8 +122,10 @@ type Config struct {
 
 // UploadRequest describes an immutable archive snapshot and its Chronicle target.
 type UploadRequest struct {
-	BaseURL             string
-	Path                string
+	BaseURL string
+	Path    string
+	// Source is the combat log Path was archived from, with the client's own file name.
+	Source              string
 	SourceID            string
 	Size                int64
 	Fast                bool
@@ -536,7 +540,7 @@ func (e *Engine) stepSelected(ctx context.Context, now time.Time, manual *upload
 		if selectedFiles == 0 {
 			msg = "No combat log yet. Type /combatlog in WoW to start one."
 		}
-		e.cfg.Notify("Chronicle", msg)
+		e.cfg.Notify(e.svc(), msg)
 	}
 
 	e.mu.Lock()
@@ -673,9 +677,9 @@ func (e *Engine) baseline(now time.Time, haveInstall, running, recording, finali
 	last := e.status.ReportURL
 	switch {
 	case rejected:
-		return Status{State: StateReconnect, Detail: "Needs reconnect. Connect to Chronicle again.", ReportURL: last}
+		return Status{State: StateReconnect, Detail: e.say("Needs reconnect. Connect to Chronicle again."), ReportURL: last}
 	case needAuth:
-		return Status{State: StateReconnect, Detail: "Not connected. Connect to Chronicle to upload your logs.", ReportURL: last}
+		return Status{State: StateReconnect, Detail: e.say("Not connected. Connect to Chronicle to upload your logs."), ReportURL: last}
 	case now.Before(e.uploadedUntil):
 		return e.lastUploaded
 	case finalizing:
@@ -1166,7 +1170,7 @@ func (e *Engine) uploadOne(ctx context.Context, j job) (rejected bool, prepared 
 		e.updateAddonRequest(j.addonRequestID, "uploading", "", upload.Result{}, time.Now())
 
 		res, err := e.cfg.Upload(ctx, token, UploadRequest{
-			BaseURL: j.baseURL, Path: j.snapshotPath, SourceID: src, Size: j.size, Fast: fast,
+			BaseURL: j.baseURL, Path: j.snapshotPath, Source: j.path, SourceID: src, Size: j.size, Fast: fast,
 			SidekickStoragePath: j.storagePath, ForeverScoutingPath: j.scoutingPath, AppendLogID: j.appendLogID,
 			UploadID: j.uploadID, ChunkSequence: j.sequence,
 		})
@@ -1182,7 +1186,7 @@ func (e *Engine) uploadOne(ctx context.Context, j job) (rejected bool, prepared 
 			e.mu.Lock()
 			e.rejectedToken = token
 			e.mu.Unlock()
-			e.cfg.Notify("Chronicle", "Chronicle needs you to sign in again.")
+			e.cfg.Notify(e.svc(), e.say("Chronicle needs you to sign in again."))
 			e.updateAddonRequest(j.addonRequestID, "queued", "Waiting for Chronicle sign-in", upload.Result{}, time.Now())
 			return true, j
 		case errors.As(err, &serverErr) && upload.Retryable(err):
@@ -1193,12 +1197,12 @@ func (e *Engine) uploadOne(ctx context.Context, j job) (rejected bool, prepared 
 				return false, j
 			}
 			log.Warn("server error, will retry", "err", err, "in", e.cfg.RetryMax)
-			e.retryStatus(fmt.Sprintf("Chronicle is having trouble. Retrying in %s…", e.cfg.RetryMax.Round(time.Second)))
+			e.retryStatus(e.say(fmt.Sprintf("Chronicle is having trouble. Retrying in %s…", e.cfg.RetryMax.Round(time.Second))))
 			e.wait(ctx, e.cfg.RetryMax)
 			serverWaited += e.cfg.RetryMax
 		case upload.Retryable(err):
 			log.Warn("upload failed, will retry", "err", err, "in", delay)
-			e.retryStatus(fmt.Sprintf("Can't reach Chronicle. Retrying in %s…", delay.Round(time.Second)))
+			e.retryStatus(e.say(fmt.Sprintf("Can't reach Chronicle. Retrying in %s…", delay.Round(time.Second))))
 			e.wait(ctx, delay)
 			delay = min(delay*2, e.cfg.RetryMax)
 		default:
@@ -1286,7 +1290,7 @@ func (e *Engine) skip(j job, src string, size int64, reportURL string) {
 		url = e.status.ReportURL
 	}
 	e.cfg.Logger.Info("already on Chronicle, not uploading", "file", j.path, "size", formatSize(j.size), "url", url)
-	e.lastUploaded = Status{State: StateUploaded, Detail: "This log is already on Chronicle.", ReportURL: url}
+	e.lastUploaded = Status{State: StateUploaded, Detail: e.say("This log is already on Chronicle."), ReportURL: url}
 	e.uploadedUntil = e.now.Add(uploadedStickiness)
 	e.setStatus(e.lastUploaded)
 	e.mu.Unlock()
@@ -1359,7 +1363,7 @@ func (e *Engine) notifyUploadFailure(err error) {
 	if upload.IsQuotaError(err) {
 		message = "Your Chronicle storage is full. Delete old logs on Chronicle to free up space, then try again. Your log is still saved on this computer.\n\n" + message
 	}
-	e.cfg.Notify("Chronicle upload failed", message)
+	e.cfg.Notify(e.say("Chronicle upload failed"), message)
 }
 
 func (e *Engine) finish(f job, src string, res upload.Result) {
@@ -1410,6 +1414,7 @@ func (e *Engine) finish(f job, src string, res upload.Result) {
 			detail = fmt.Sprintf("Your %s session is on Chronicle.", formatDuration(d))
 		}
 	}
+	detail = e.say(detail)
 	e.lastUploaded = Status{State: StateUploaded, Detail: detail, ReportURL: url}
 	e.uploadedUntil = e.now.Add(uploadedStickiness)
 	e.setStatus(e.lastUploaded)
@@ -1478,6 +1483,24 @@ func (e *Engine) cleanupArchives(now time.Time) {
 	}); err != nil {
 		e.cfg.Logger.Warn("saving archive cleanup", "err", err)
 	}
+}
+
+// svc is the name of the site logs go to, for the user's messages.
+func (e *Engine) svc() string {
+	if e.cfg.Service != nil {
+		if name := e.cfg.Service(); name != "" {
+			return name
+		}
+	}
+	return "Chronicle"
+}
+
+// say puts the site logs go to into one of the engine's sentences, which are written for Chronicle.
+func (e *Engine) say(s string) string {
+	if name := e.svc(); name != "Chronicle" {
+		return strings.ReplaceAll(s, "Chronicle", name)
+	}
+	return s
 }
 
 func (e *Engine) setStatus(s Status) {

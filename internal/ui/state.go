@@ -43,13 +43,25 @@ type Game struct {
 	Starting bool   // a launch is under way: Battle.net may still be signing in
 }
 
-// Chronicle is the sign-in to Chronicle, which receives the combat logs.
+// The sites combat logs can go to.
+const (
+	TargetForeverLogs = "foreverlogs"
+	TargetChronicle   = "chronicle"
+)
+
+// Chronicle is the site that receives the combat logs, Forever Logs or Chronicle, and the sign-in to it.
 type Chronicle struct {
+	Target    string   // TargetForeverLogs or TargetChronicle
+	Targets   []Option // the choice of sites; fewer than two hides it
 	Connected bool
 	Pairing   bool   // a browser sign-in is waiting
-	Code      string // the code shown while pairing
+	Code      string // the code shown while pairing; Forever Logs has none
 	Message   string // the last sign-in outcome, in English from the app; shown under the account
-	Site      string // the host logs go to, e.g. forever.chronicleclassic.com
+	Site      string // the host logs go to, e.g. foreverlogs.gg
+	User      string // the signed-in account, when the site names it
+	// Guild is the Forever Logs guild reports are filed under, one of Guilds' values; "0" is a personal log.
+	Guild  string
+	Guilds []Option
 }
 
 // EngineState mirrors engine.State: what the uploader is doing.
@@ -156,6 +168,8 @@ type Actions interface {
 	CancelChronicle()
 	DisconnectChronicle()
 	ChronicleSettings()
+	SetTarget(target string)
+	SetGuild(id string)
 	UploadNow()
 	SetAutoUpload(on bool)
 	LaunchGame()
@@ -185,6 +199,8 @@ func (NoActions) ConnectChronicle()        {}
 func (NoActions) CancelChronicle()         {}
 func (NoActions) DisconnectChronicle()     {}
 func (NoActions) ChronicleSettings()       {}
+func (NoActions) SetTarget(string)         {}
+func (NoActions) SetGuild(string)          {}
 func (NoActions) UploadNow()               {}
 func (NoActions) SetAutoUpload(bool)       {}
 func (NoActions) LaunchGame()              {}
