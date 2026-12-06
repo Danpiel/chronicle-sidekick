@@ -119,8 +119,8 @@ func run() error {
 	} else {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-
 	if !*stateDebug {
+		setupCrashLog(dir, logger)
 		if err := ensureStartAtLoginDefault(st, newState, os.Executable, autostart.Set); err != nil {
 			logger.Warn("enable start at login by default", "err", err)
 		}

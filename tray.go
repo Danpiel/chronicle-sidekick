@@ -95,6 +95,9 @@ type app struct {
 	addonChecking bool
 	addonBusy     map[string]bool
 	addonErr      map[string]string
+
+	// stopOnce logs why Sidekick quits, once: the first reason given is the real one.
+	stopOnce sync.Once
 }
 
 // trayItems is the tray menu. Everything else lives in the settings window.
@@ -122,10 +125,23 @@ func (a *app) notify(title, message string) {
 func (a *app) runTray(ctx context.Context) error {
 	go func() {
 		<-ctx.Done()
+		a.stop("signal") // logged only when nothing in Sidekick asked to quit first
 		systray.Quit()
 	}()
-	systray.Run(func() { a.onReady(ctx) }, a.cancel)
+	systray.Run(func() { a.onReady(ctx) }, func() { a.stop("tray loop ended") })
 	return nil
+}
+
+// stop ends Sidekick and says why in uploader.log, so a stop that is not a crash (crash.log) is told from one.
+func (a *app) stop(reason string) {
+	a.stopOnce.Do(func() {
+		if a.logger != nil {
+			a.logger.Info("quitting", "reason", reason)
+		}
+	})
+	if a.cancel != nil {
+		a.cancel()
+	}
 }
 
 func (a *app) onReady(ctx context.Context) {
@@ -175,7 +191,7 @@ func (a *app) onReady(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 			case <-t.quit.ClickedCh:
-				a.cancel()
+				a.stop("tray menu: Quit")
 			}
 		}()
 		return
@@ -210,7 +226,7 @@ func (a *app) onReady(ctx context.Context) {
 			case <-t.update.ClickedCh:
 				go a.InstallUpdate()
 			case <-t.quit.ClickedCh:
-				a.cancel()
+				a.stop("tray menu: Quit")
 				return
 			}
 		}
@@ -443,7 +459,7 @@ func (a *app) installUpdate(ctx context.Context, force bool) {
 		}
 		return
 	}
-	a.cancel()
+	a.stop("update installed, restarting")
 }
 
 func (a *app) setLogFormat(install wowdir.Install, format logformat.LogFormat) error {
