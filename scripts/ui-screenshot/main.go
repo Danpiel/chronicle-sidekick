@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
 )
 
 func main() {
@@ -180,7 +180,7 @@ func demo(lang string, now time.Time) ui.State {
 // works; every other control does nothing.
 func showWindow(lang string, page ui.Page) {
 	d := &demoWindow{s: demo(i18n.Normalize(lang), time.Now())}
-	d.w = ui.NewWindow("Chronicle Sidekick", d.state, d)
+	d.w = ui.NewWindow("CR Sidekick", d.state, d)
 	d.w.Show(page)
 	for d.w.IsOpen() {
 		time.Sleep(200 * time.Millisecond)

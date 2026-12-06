@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/watch"
+	"github.com/Danpiel/cr-sidekick/internal/watch"
 )
 
 func TestLogFiles(t *testing.T) {

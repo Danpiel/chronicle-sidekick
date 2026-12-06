@@ -23,7 +23,7 @@ func notify(title, message string) {
 
 // showError displays an error before the tray has started.
 func showError(message string) {
-	_ = zenity.Error(message, zenity.Title("Chronicle Sidekick"))
+	_ = zenity.Error(message, zenity.Title("CR Sidekick"))
 }
 
 // openURL opens a link in the user's browser.

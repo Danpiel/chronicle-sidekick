@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
 	"github.com/stretchr/testify/require"
 )
 

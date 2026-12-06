@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
 )
 
 var (

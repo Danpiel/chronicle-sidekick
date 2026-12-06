@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 func TestTokenChangedRefreshesBeforeReleasingBlockedSnapshots(t *testing.T) {

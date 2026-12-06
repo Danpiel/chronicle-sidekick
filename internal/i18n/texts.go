@@ -528,8 +528,8 @@ var ru = map[string]string{
 	"s:No combat log yet. Type /combatlog in WoW to start one.":     "Лога боя пока нет. Введите /combatlog в WoW, чтобы начать запись.",
 
 	// The app's own sentences
-	"s:Chronicle Sidekick is already running. Click its tray icon to open it, or quit it before starting it again.": "Chronicle Sidekick уже запущен. Нажмите на его значок в трее, чтобы открыть окно, или закройте его перед новым запуском.",
-	"s:Chronicle Sidekick started. Look for its icon in the system tray.":                                           "Chronicle Sidekick запущен. Его значок — в системном трее.",
+	"s:CR Sidekick is already running. Click its tray icon to open it, or quit it before starting it again.": "CR Sidekick уже запущен. Нажмите на его значок в трее, чтобы открыть окно, или закройте его перед новым запуском.",
+	"s:CR Sidekick started. Look for its icon in the system tray.":                                           "CR Sidekick запущен. Его значок — в системном трее.",
 	"s:Check for updates…": "Проверить обновления…",
 	"s:The update could not be installed. Open the release page to update manually.":                               "Обновление не установилось. Откройте страницу релиза и обновите вручную.",
 	"s:Couldn't save automatically detected WoW folders.":                                                          "Не удалось сохранить найденные папки WoW.",

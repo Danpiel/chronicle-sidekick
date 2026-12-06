@@ -13,9 +13,9 @@ import (
 	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/sidekick"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
 )
 
 const keyringService = "chronicle-sidekick"

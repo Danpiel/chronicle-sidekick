@@ -549,7 +549,7 @@ func deviceLabel(version string) string {
 	if version == "" {
 		version = "dev"
 	}
-	return platform + " · Chronicle Sidekick " + version
+	return platform + " · CR Sidekick " + version
 }
 
 func randomString(n int) string {
@@ -569,7 +569,7 @@ func callbackPage(ok bool) string {
 	if !ok {
 		title, text = "Sign-in failed", "Go back to Sidekick and try again."
 	}
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chronicle Sidekick</title><style>` +
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>CR Sidekick</title><style>` +
 		`body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#141110;` +
 		`color:#e8e3dc;font:15px/1.5 system-ui,'Segoe UI',sans-serif;text-align:center}` +
 		`.card{padding:36px 44px;background:#1d1916;border:1px solid #2e2823;border-radius:12px}` +

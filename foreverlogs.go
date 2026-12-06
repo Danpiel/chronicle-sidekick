@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
-	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/flogs"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
 )
 
 // Forever Logs (foreverlogs.gg) is where combat logs go unless Chronicle is chosen. The engine is the same for

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-var errAlreadyRunning = errors.New("Chronicle Sidekick is already running")
+var errAlreadyRunning = errors.New("CR Sidekick is already running")
 
 func acquireInstanceWithWait(path string, wait bool) (instanceLock, error) {
 	for {

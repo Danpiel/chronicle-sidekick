@@ -21,7 +21,7 @@ func contractSamples(t *testing.T) (*SyncResponse, string) {
 	text := string(doc)
 	jsonBlock := regexp.MustCompile("(?s)```json\n(\\{\n  \"version\": 1,.*?)```").FindStringSubmatch(text)
 	require.Len(t, jsonBlock, 2, "sync answer sample")
-	luaBlock := regexp.MustCompile("(?s)```lua\n(-- Chronicle Sidekick:.*?)```").FindStringSubmatch(text)
+	luaBlock := regexp.MustCompile("(?s)```lua\n(-- CR Sidekick:.*?)```").FindStringSubmatch(text)
 	require.Len(t, luaBlock, 2, "LootSync.lua sample")
 	var sync SyncResponse
 	require.NoError(t, json.Unmarshal([]byte(jsonBlock[1]), &sync))
@@ -171,7 +171,7 @@ func TestRenderLootSyncEmptyAndEscaped(t *testing.T) {
 	require.Contains(t, text, "\t\t\tsignups = { { name = \"А\\\"\", slug = \"а\", status = \"maybe\", role = \"tank\", group = 0 },"+
 		" { name = \"Б\", slug = \"\", status = \"yes\", role = \"dps\", group = 8 } },\n")
 	require.Contains(t, text, `items = { [3] = { name = "a", quality = 0 }, [20] = { name = "b", quality = 0 }, ["x]"] = { name = "odd", quality = 0 } },`)
-	require.True(t, strings.HasPrefix(text, "-- Chronicle Sidekick: Chain Reaction loot from https://cr.danpiel.net. Do not edit"))
+	require.True(t, strings.HasPrefix(text, "-- CR Sidekick: Chain Reaction loot from https://cr.danpiel.net. Do not edit"))
 
 	globals, err := DecodeSavedVariables(got)
 	require.NoError(t, err)

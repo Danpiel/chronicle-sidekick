@@ -1,24 +1,28 @@
 <div align="center">
-  <a href="https://chronicleclassic.com">
+  <a href="https://cr.danpiel.net">
     <img src="branding/GuildIcon.png" alt="Chain Reaction guild icon" width="160">
   </a>
-  <h1>Chronicle Sidekick</h1>
-  <p>A small tray app that sends Classic World of Warcraft combat logs to the right Chronicle community.</p>
+  <h1>CR Sidekick</h1>
+  <p>The Chain Reaction guild's tray app: combat logs, raid loot, the guild roster, bank and calendar.</p>
   <p>
-    <a href="https://chronicleclassic.com">Chronicle</a> ·
-    <a href="https://github.com/Danpiel/chronicle-sidekick/releases/latest">Download</a> ·
-    <a href="https://github.com/Emyrk/chronicle-sidekick">Upstream</a> ·
-    <a href="https://github.com/Emyrk/chronicle">Chronicle source</a>
+    <a href="https://cr.danpiel.net">Chain Reaction</a> ·
+    <a href="https://github.com/Danpiel/cr-sidekick/releases/latest">Download</a> ·
+    <a href="https://foreverlogs.gg">Forever Logs</a>
   </p>
 </div>
 
-> **This is the Chain Reaction fork** of [Emyrk/chronicle-sidekick](https://github.com/Emyrk/chronicle-sidekick).
-> Combat logs go to [Forever Logs](https://foreverlogs.gg) by default (Chronicle stays one switch away, see
-> [Forever Logs](#forever-logs)); on top of that the fork carries raid loot between the guild site
-> [cr.danpiel.net](https://cr.danpiel.net) and the WoW Forever addon
-> [Danpiel/ChronicleCompanionForever](https://github.com/Danpiel/ChronicleCompanionForever) (see
-> [Chain Reaction guild sync](#chain-reaction-guild-sync)). Releases are Windows and Linux only, signed with the fork's own
-> update key: the fork updates itself from its own releases, never from upstream's.
+> **CR Sidekick** was Chronicle Sidekick until 0.25.0: it began as a fork of
+> [Emyrk/chronicle-sidekick](https://github.com/Emyrk/chronicle-sidekick) and has been a standalone project since
+> 2026-12-06, because it does far more than send logs to Chronicle. Combat logs go to
+> [Forever Logs](https://foreverlogs.gg) by default (Chronicle stays one switch away, see [Forever Logs](#forever-logs));
+> on top of that it carries raid loot and guild data between the guild site [cr.danpiel.net](https://cr.danpiel.net)
+> and the WoW Forever addon [Danpiel/ChronicleCompanionForever](https://github.com/Danpiel/ChronicleCompanionForever)
+> (see [Chain Reaction guild sync](#chain-reaction-guild-sync)). Releases are Windows and Linux only, signed with the
+> project's own update key: it updates itself from its own releases only.
+>
+> What kept the old name on purpose: the executable `chronicle-sidekick.exe`, the portable release assets
+> `Chronicle-Sidekick-*` (older versions update themselves by those names), the settings folder
+> `%APPDATA%\chronicle-sidekick`, the keychain entries and the Run value, so an update keeps every sign-in and setting.
 
 Sidekick runs on macOS, Windows, and Linux. It starts at login by default and automatically uploads supported combat logs after WoW exits. Everything is set in its settings window (a click on the tray icon opens it; the tray menu keeps only the essentials): **Combat logs** shows the upload status, whether the newest log was picked up, and the switch for automatic uploads; **Guild sync** is the bridge to the guild site; **Game & app** holds the WoW folders, start at login, updates and the interface language (English, or Russian). Each folder's `realmlist.wtf` routes its logs to the correct Chronicle site, using one Chronicle sign-in across all supported communities.
 

@@ -19,21 +19,21 @@ import (
 	"github.com/ncruces/zenity"
 	"golang.org/x/oauth2"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/addon"
-	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
-	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
-	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/pair"
-	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
-	"github.com/Emyrk/chronicle-sidekick/internal/update"
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/addon"
+	"github.com/Danpiel/cr-sidekick/internal/autostart"
+	"github.com/Danpiel/cr-sidekick/internal/crloot"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/flogs"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/pair"
+	"github.com/Danpiel/cr-sidekick/internal/sidekick"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/update"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 type app struct {
@@ -146,7 +146,7 @@ func (a *app) stop(reason string) {
 
 func (a *app) onReady(ctx context.Context) {
 	systray.SetTitle("")
-	systray.SetTooltip("Chronicle Sidekick")
+	systray.SetTooltip("CR Sidekick")
 
 	t := &a.tray
 	t.status = systray.AddMenuItem("…", "")
@@ -449,7 +449,7 @@ func (a *app) installUpdate(ctx context.Context, force bool) {
 	}
 	if err != nil {
 		a.logger.Warn("install update", "err", err)
-		a.notify("Chronicle Sidekick", "The update could not be installed. Open the release page to update manually.")
+		a.notify("CR Sidekick", "The update could not be installed. Open the release page to update manually.")
 		a.mu.Lock()
 		a.updating = false
 		a.mu.Unlock()
@@ -614,7 +614,7 @@ func (a *app) render() {
 		detail = i18n.Sentence(l, a.pairMsg)
 	}
 	setTrayIcon(trayIcon(s.State))
-	systray.SetTooltip("Chronicle Sidekick: " + detail)
+	systray.SetTooltip("CR Sidekick: " + detail)
 	t := a.tray
 	t.status.SetTitle(detail)
 	t.quit.SetTitle(i18n.T(l, "tray.quit"))
@@ -691,8 +691,8 @@ func (a *app) startup(ctx context.Context) {
 		return
 	}
 	_ = zenity.Info(
-		i18n.Sentence(a.language(), "Chronicle Sidekick started. Look for its icon in the system tray."),
-		zenity.Title("Chronicle Sidekick"),
+		i18n.Sentence(a.language(), "CR Sidekick started. Look for its icon in the system tray."),
+		zenity.Title("CR Sidekick"),
 		zenity.Context(ctx),
 	)
 }

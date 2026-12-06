@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/foreverscouting"
+	"github.com/Danpiel/cr-sidekick/internal/foreverscouting"
 )
 
 func TestExtractPreservesExactScoutingExpression(t *testing.T) {

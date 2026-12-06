@@ -11,9 +11,10 @@ import (
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 )
 
-// repository is the fork Danpiel/chronicle-sidekick, which carries the Chain Reaction loot sync: its
-// releases are signed with its own key (update-signing-cert.pem), so an upstream release never replaces it.
-const repository = "Danpiel/chronicle-sidekick"
+// repository is Danpiel/cr-sidekick (Danpiel/chronicle-sidekick before 0.25.0; GitHub redirects the old name, which
+// older versions still ask for). Its releases are signed with its own key (update-signing-cert.pem), so a release
+// of the upstream it began from, Emyrk/chronicle-sidekick, never replaces it.
+const repository = "Danpiel/cr-sidekick"
 
 //go:embed update-signing-cert.pem
 var updateSigningCertificate []byte
@@ -52,6 +53,7 @@ func portableAssetFilter(goos, goarch string) string {
 	if goos == "windows" {
 		extension = `\.exe`
 	}
+	// The old name on purpose: every version updates itself from Chronicle-Sidekick-* assets (see build.yml).
 	name := "chronicle-sidekick-" + goos + "-" + goarch
 	return `(?i)(?:^|/)` + regexp.QuoteMeta(name) + extension + `$`
 }

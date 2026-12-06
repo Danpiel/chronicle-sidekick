@@ -218,7 +218,7 @@ func RenderLootSync(server string, sync *SyncResponse, f Features, up Uploaded) 
 	up = up.written(f)
 	sum := LootSyncSHA256(raids, events, f, up)
 	var b strings.Builder
-	b.WriteString("-- Chronicle Sidekick: Chain Reaction loot from " + commentText(server) + ". Do not edit: Sidekick rewrites it.\n")
+	b.WriteString("-- CR Sidekick: Chain Reaction loot from " + commentText(server) + ". Do not edit: Sidekick rewrites it.\n")
 	b.WriteString(shaPrefix + sum + "\n")
 	b.WriteString("ChronicleLootSync = {\n")
 	fmt.Fprintf(&b, "\tversion = %d,\n", sync.Version)

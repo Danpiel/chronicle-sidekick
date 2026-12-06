@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/store"
 )
 
 // Step exposes a single poll to tests.

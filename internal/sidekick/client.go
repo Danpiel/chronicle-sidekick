@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/inspection"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
 )
 
 const statusPath = "/api/v1/sidekick/status"

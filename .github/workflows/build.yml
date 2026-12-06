@@ -1,9 +1,10 @@
 name: Sidekick Build
 
-# The fork Danpiel/chronicle-sidekick (Chain Reaction guild sync) ships Windows and Linux builds only: the
-# macOS app needs the upstream project's Sparkle keys and appcast. A v* tag publishes a GitHub release whose
-# checksums.txt is signed with the fork's update key (secret UPDATE_SIGNING_KEY, matching
-# internal/update/update-signing-cert.pem); the in-app updater installs only releases signed with it.
+# CR Sidekick (Danpiel/cr-sidekick, standalone since 2026-12-06; it began as a fork of Emyrk/chronicle-sidekick)
+# ships Windows and Linux builds only: a macOS app would need its own Sparkle keys and appcast. A v* tag publishes
+# a GitHub release whose checksums.txt is signed with the project's update key (secret UPDATE_SIGNING_KEY,
+# matching internal/update/update-signing-cert.pem); the in-app updater installs only releases signed with it.
+# The portable assets keep the Chronicle-Sidekick-* names: the updater of versions before 0.25.0 looks for them.
 
 on:
   pull_request:
@@ -132,7 +133,7 @@ jobs:
               -DARCH="$arch" \
               -DSOURCE="$PWD/dist/Chronicle-Sidekick-windows-${arch}.exe" \
               -DICON="$PWD/packaging/AppIcon.ico" \
-              -DOUTPUT="$PWD/dist/Chronicle-Sidekick-Setup-windows-${arch}.exe" \
+              -DOUTPUT="$PWD/dist/CR-Sidekick-Setup-windows-${arch}.exe" \
               packaging/windows-installer.nsi
           done
       - name: Authenticate assets
@@ -141,8 +142,8 @@ jobs:
           assets=(
             Chronicle-Sidekick-windows-amd64.exe
             Chronicle-Sidekick-windows-arm64.exe
-            Chronicle-Sidekick-Setup-windows-amd64.exe
-            Chronicle-Sidekick-Setup-windows-arm64.exe
+            CR-Sidekick-Setup-windows-amd64.exe
+            CR-Sidekick-Setup-windows-arm64.exe
             Chronicle-Sidekick-linux-amd64.tar.gz
             Chronicle-Sidekick-linux-arm64.tar.gz
           )
@@ -157,13 +158,13 @@ jobs:
             -signature checksums.txt.sig checksums.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: chronicle-sidekick
+          name: cr-sidekick
           retention-days: 14
           path: |
             dist/Chronicle-Sidekick-windows-amd64.exe
             dist/Chronicle-Sidekick-windows-arm64.exe
-            dist/Chronicle-Sidekick-Setup-windows-amd64.exe
-            dist/Chronicle-Sidekick-Setup-windows-arm64.exe
+            dist/CR-Sidekick-Setup-windows-amd64.exe
+            dist/CR-Sidekick-Setup-windows-arm64.exe
             dist/Chronicle-Sidekick-linux-amd64.tar.gz
             dist/Chronicle-Sidekick-linux-arm64.tar.gz
             dist/checksums.txt
@@ -176,8 +177,8 @@ jobs:
           assets=(
             dist/Chronicle-Sidekick-windows-amd64.exe
             dist/Chronicle-Sidekick-windows-arm64.exe
-            dist/Chronicle-Sidekick-Setup-windows-amd64.exe
-            dist/Chronicle-Sidekick-Setup-windows-arm64.exe
+            dist/CR-Sidekick-Setup-windows-amd64.exe
+            dist/CR-Sidekick-Setup-windows-arm64.exe
             dist/Chronicle-Sidekick-linux-amd64.tar.gz
             dist/Chronicle-Sidekick-linux-arm64.tar.gz
             dist/checksums.txt
@@ -187,6 +188,6 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-              --title "Chronicle Sidekick ${GITHUB_REF_NAME#v} (Chain Reaction)" \
+              --title "CR Sidekick ${GITHUB_REF_NAME#v}" \
               --generate-notes
           fi

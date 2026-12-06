@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/watch"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/watch"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 // The Launch game button. WoW Forever starts through Battle.net, which signs the player in: Battle.net.exe
@@ -98,7 +98,7 @@ func (a *app) LaunchGame() {
 	}
 	install, ok := launchTarget(a.installs(), a.store.Get().WoWLogFormats)
 	if !ok {
-		a.notify("Chronicle Sidekick", a.t("launch.noFolder"))
+		a.notify("CR Sidekick", a.t("launch.noFolder"))
 		return
 	}
 	a.mu.Lock()
@@ -179,5 +179,5 @@ func (a *app) launch(install wowdir.Install) {
 
 func (a *app) launchFailed(install wowdir.Install, err error) {
 	a.logger.Error("launch the game", "dir", install.Dir, "err", err)
-	a.notify("Chronicle Sidekick", a.t("launch.failed", fmt.Sprint(err)))
+	a.notify("CR Sidekick", a.t("launch.failed", fmt.Sprint(err)))
 }

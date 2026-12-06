@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
 )
 
 // Status summarizes whether an installation needs user action.

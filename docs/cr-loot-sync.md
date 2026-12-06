@@ -121,7 +121,7 @@ configured Forever folder that has the `ChronicleCompanionForever` addon folder,
 Lua assignment:
 
 ```lua
--- Chronicle Sidekick: Chain Reaction loot from https://cr.danpiel.net. Do not edit: Sidekick rewrites it.
+-- CR Sidekick: Chain Reaction loot from https://cr.danpiel.net. Do not edit: Sidekick rewrites it.
 -- sha256:<hex of the canonical raids JSON>
 ChronicleLootSync = {
 	version = 1,

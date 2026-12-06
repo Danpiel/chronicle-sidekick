@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
 )
 
 var allStates = []engine.State{engine.StateIdle, engine.StateNoLog, engine.StateWaiting,

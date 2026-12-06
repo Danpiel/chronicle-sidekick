@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
 )
 
 func TestUpload(t *testing.T) {

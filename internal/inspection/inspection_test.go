@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/inspection"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
 )
 
 func TestInspectVanillaComponents(t *testing.T) {

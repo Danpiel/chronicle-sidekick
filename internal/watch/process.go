@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
 )
 
 // exeScanEvery bounds how often every process's executable path is resolved

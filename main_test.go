@@ -17,17 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
-	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/crloot"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/flogs"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/inspection"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/sidekick"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 func TestEnsureStartAtLoginDefaultAppliesOnce(t *testing.T) {
@@ -40,10 +40,10 @@ func TestEnsureStartAtLoginDefaultAppliesOnce(t *testing.T) {
 	set := func(enabled bool, exe string) error {
 		calls++
 		require.True(t, enabled)
-		require.Equal(t, "/opt/Chronicle Sidekick", exe)
+		require.Equal(t, "/opt/CR Sidekick", exe)
 		return nil
 	}
-	executable := func() (string, error) { return "/opt/Chronicle Sidekick", nil }
+	executable := func() (string, error) { return "/opt/CR Sidekick", nil }
 
 	require.NoError(t, ensureStartAtLoginDefault(st, true, executable, set))
 	require.True(t, st.Get().StartAtLoginInitialized)

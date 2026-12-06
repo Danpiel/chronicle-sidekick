@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/update"
+	"github.com/Danpiel/cr-sidekick/internal/update"
 )
 
 func TestNewer(t *testing.T) {

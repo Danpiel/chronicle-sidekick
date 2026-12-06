@@ -14,8 +14,8 @@ import (
 // TagPrefix marks uploader releases among the repo's other tags.
 const TagPrefix = "v"
 
-// DefaultURL lists the releases of the fork Danpiel/chronicle-sidekick (see install.go).
-const DefaultURL = "https://api.github.com/repos/Danpiel/chronicle-sidekick/releases?per_page=30"
+// DefaultURL lists the releases of Danpiel/cr-sidekick (see install.go).
+const DefaultURL = "https://api.github.com/repos/Danpiel/cr-sidekick/releases?per_page=30"
 
 // Release is the newest published uploader release.
 type Release struct {

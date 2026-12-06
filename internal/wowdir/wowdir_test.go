@@ -7,9 +7,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 // fakeInstall builds <root>/<flavor>/.flavor.info and returns the root.

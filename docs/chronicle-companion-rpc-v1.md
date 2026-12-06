@@ -1,6 +1,6 @@
 # Chronicle local RPC v1: ChronicleCompanion upload contract
 
-This document is the addon-facing contract implemented by Chronicle Sidekick.
+This document is the addon-facing contract implemented by CR Sidekick.
 It is intended to be copied into, or referenced by, the ChronicleCompanion
 repository while its upload integration is updated.
 

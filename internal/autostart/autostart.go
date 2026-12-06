@@ -35,7 +35,7 @@ func desktopEntry(exe string) string {
 	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`).Replace(exe) + `"`
 	return fmt.Sprintf(`[Desktop Entry]
 Type=Application
-Name=Chronicle Sidekick
+Name=CR Sidekick
 Comment=Uploads your WoW combat logs to Chronicle
 Exec=%s %s
 X-GNOME-Autostart-enabled=true

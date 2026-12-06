@@ -20,12 +20,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/foreverscouting"
-	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
-	"github.com/Emyrk/chronicle-sidekick/internal/watch"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/foreverscouting"
+	"github.com/Danpiel/cr-sidekick/internal/sidekick"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/watch"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 // State is what the tray icon shows.

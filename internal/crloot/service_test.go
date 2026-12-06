@@ -16,7 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/store"
 )
 
 // fakeSite is cr.danpiel.net for one test.

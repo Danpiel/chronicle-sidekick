@@ -8,10 +8,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/flogs"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
 )
 
 func TestUploadTargetDefaultsToForeverLogs(t *testing.T) {

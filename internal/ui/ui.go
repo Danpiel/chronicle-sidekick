@@ -17,7 +17,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
 )
 
 // logoPNG is the guild site's icon (cr.danpiel.net/icon.png).

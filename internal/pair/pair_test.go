@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/pair"
+	"github.com/Danpiel/cr-sidekick/internal/pair"
 )
 
 func TestDeviceAuthorization(t *testing.T) {

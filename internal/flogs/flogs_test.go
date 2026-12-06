@@ -34,7 +34,7 @@ func TestSignInTradesTheCodeWithPKCE(t *testing.T) {
 				return
 			}
 			require.True(t, strings.HasPrefix(body["redirect_uri"], "http://127.0.0.1:"), body["redirect_uri"])
-			require.Contains(t, body["device_label"], "Chronicle Sidekick")
+			require.Contains(t, body["device_label"], "CR Sidekick")
 			_ = json.NewEncoder(w).Encode(Tokens{AccessToken: "access-1", RefreshToken: "refresh-1", ExpiresIn: 3600, User: User{ID: 7, Username: "Danpiel"}})
 		default:
 			http.NotFound(w, r)

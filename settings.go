@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
-	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/autostart"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/flogs"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 // The settings window: its State, rebuilt off the UI thread, and the Actions it calls.

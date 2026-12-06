@@ -15,7 +15,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
 )
 
 // recentWrite is how fresh a log's last write must be for the window to call it recording.

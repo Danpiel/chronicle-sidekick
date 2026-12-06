@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 	"github.com/stretchr/testify/require"
 )
 

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/addon"
-	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/addon"
+	"github.com/Danpiel/cr-sidekick/internal/crloot"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
 )
 
 // The guild sync: Sidekick is the bridge between the guild site and the guild addon (crloot), and installs the
@@ -260,10 +260,10 @@ func (a *app) InstallAddon(installDir string) {
 	a.addonMu.Unlock()
 	if err != nil {
 		a.logger.Error("install guild addon", "dir", installDir, "err", err)
-		a.notify("Chronicle Sidekick", a.t("dialog.addonFailed", a.t(addonErrKey(err))))
+		a.notify("CR Sidekick", a.t("dialog.addonFailed", a.t(addonErrKey(err))))
 	} else {
 		a.logger.Info("installed guild addon", "dir", installDir, "version", rel.Version)
-		a.notify("Chronicle Sidekick", a.t("dialog.addonDone", rel.Version, installDir))
+		a.notify("CR Sidekick", a.t("dialog.addonDone", rel.Version, installDir))
 		// The install replaced the addon folder; write LootSync.lua into the new one.
 		a.SyncGuild()
 	}

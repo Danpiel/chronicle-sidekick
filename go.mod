@@ -1,4 +1,4 @@
-module github.com/Emyrk/chronicle-sidekick
+module github.com/Danpiel/cr-sidekick
 
 go 1.25.7
 

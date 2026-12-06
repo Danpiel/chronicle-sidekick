@@ -1,6 +1,6 @@
 # Sidekick events artifact, version 1
 
-Chronicle Sidekick may attach collection data from ChronicleCompanionForever to a
+CR Sidekick may attach collection data from ChronicleCompanionForever to a
 WoW Forever combat-log upload. This artifact is distinct from the Wrath
 `sidekick_storage` artifact.
 

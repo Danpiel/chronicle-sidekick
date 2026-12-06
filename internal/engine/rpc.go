@@ -17,10 +17,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/sidekick"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 const (
@@ -156,16 +156,16 @@ func (e *Engine) scanRPCRequests(ctx context.Context, now time.Time, installs []
 					token := e.currentToken(now)
 					e.mu.Unlock()
 					if token == "" {
-						e.updateAddonRequest(key, "failed", "Connect Chronicle Sidekick, then retry again.", upload.Result{}, now)
+						e.updateAddonRequest(key, "failed", "Connect CR Sidekick, then retry again.", upload.Result{}, now)
 						continue
 					}
 					if err := e.cfg.Reprocess(ctx, token, install.BaseURL, request.LogID); err != nil {
 						e.cfg.Logger.Warn("retrying Chronicle processing", "request", in.id, "err", err)
 						if errors.Is(err, upload.ErrUnauthorized) {
 							e.rejectRPCToken(token)
-							e.updateAddonRequest(key, "failed", "Connect Chronicle Sidekick, then retry again.", upload.Result{}, now)
+							e.updateAddonRequest(key, "failed", "Connect CR Sidekick, then retry again.", upload.Result{}, now)
 						} else {
-							e.updateAddonRequest(key, "failed", "Chronicle Sidekick could not retry processing. Try again.", upload.Result{}, now)
+							e.updateAddonRequest(key, "failed", "CR Sidekick could not retry processing. Try again.", upload.Result{}, now)
 						}
 						continue
 					}
@@ -425,7 +425,7 @@ func rpcFailureMessage(err error) string {
 	if errors.As(err, &serverErr) {
 		return fmt.Sprintf("Chronicle rejected the upload (HTTP %d).", serverErr.Status)
 	}
-	return "Chronicle Sidekick could not upload this combat log."
+	return "CR Sidekick could not upload this combat log."
 }
 
 func cleanAddonField(v string) string {
@@ -448,7 +448,7 @@ func (e *Engine) publishRPCStatus(now time.Time, install wowdir.Install) {
 	rejected := token != "" && token == e.rejectedToken
 	e.mu.Unlock()
 	if token == "" || rejected {
-		readiness, message = "sign_in_required", "Connect Chronicle Sidekick to upload logs"
+		readiness, message = "sign_in_required", "Connect CR Sidekick to upload logs"
 	}
 	version := e.cfg.Version
 	if version == "" {

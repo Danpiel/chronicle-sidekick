@@ -4,7 +4,7 @@ package tenant
 import (
 	"strings"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
 )
 
 const (

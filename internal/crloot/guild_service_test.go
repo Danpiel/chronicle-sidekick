@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/store"
 )
 
 // withoutGuild is what the site decodes: the guild travels in the request.

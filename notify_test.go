@@ -9,7 +9,7 @@ import (
 func TestFileExplorerCommand(t *testing.T) {
 	t.Parallel()
 
-	path := `/tmp/Chronicle Sidekick`
+	path := `/tmp/CR Sidekick`
 	for _, tc := range []struct {
 		name string
 		goos string

@@ -19,20 +19,20 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/autostart"
-	"github.com/Emyrk/chronicle-sidekick/internal/crloot"
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
-	"github.com/Emyrk/chronicle-sidekick/internal/flogs"
-	"github.com/Emyrk/chronicle-sidekick/internal/i18n"
-	"github.com/Emyrk/chronicle-sidekick/internal/inspection"
-	"github.com/Emyrk/chronicle-sidekick/internal/logformat"
-	"github.com/Emyrk/chronicle-sidekick/internal/sidekick"
-	"github.com/Emyrk/chronicle-sidekick/internal/store"
-	"github.com/Emyrk/chronicle-sidekick/internal/tenant"
-	"github.com/Emyrk/chronicle-sidekick/internal/ui"
-	"github.com/Emyrk/chronicle-sidekick/internal/upload"
-	"github.com/Emyrk/chronicle-sidekick/internal/watch"
-	"github.com/Emyrk/chronicle-sidekick/internal/wowdir"
+	"github.com/Danpiel/cr-sidekick/internal/autostart"
+	"github.com/Danpiel/cr-sidekick/internal/crloot"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/flogs"
+	"github.com/Danpiel/cr-sidekick/internal/i18n"
+	"github.com/Danpiel/cr-sidekick/internal/inspection"
+	"github.com/Danpiel/cr-sidekick/internal/logformat"
+	"github.com/Danpiel/cr-sidekick/internal/sidekick"
+	"github.com/Danpiel/cr-sidekick/internal/store"
+	"github.com/Danpiel/cr-sidekick/internal/tenant"
+	"github.com/Danpiel/cr-sidekick/internal/ui"
+	"github.com/Danpiel/cr-sidekick/internal/upload"
+	"github.com/Danpiel/cr-sidekick/internal/watch"
+	"github.com/Danpiel/cr-sidekick/internal/wowdir"
 )
 
 // version is set at release time with -ldflags "-X main.version=...".
@@ -44,7 +44,7 @@ const maxLogSize = 4 << 20
 func main() {
 	if err := run(); err != nil {
 		if errors.Is(err, errAlreadyRunning) && !hasArg(os.Args[1:], "--background") && !hasArg(os.Args[1:], "--wait-for-instance") {
-			showError(i18n.Sentence(savedLanguage(), "Chronicle Sidekick is already running. Click its tray icon to open it, or quit it before starting it again."))
+			showError(i18n.Sentence(savedLanguage(), "CR Sidekick is already running. Click its tray icon to open it, or quit it before starting it again."))
 		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -167,7 +167,7 @@ func run() error {
 	a.flogs = newForeverLogsSession()
 	a.lang.Store(i18n.Normalize(st.Get().Language))
 	if !*stateDebug {
-		a.win = ui.NewWindow("Chronicle Sidekick", a.uiState, a)
+		a.win = ui.NewWindow("CR Sidekick", a.uiState, a)
 	}
 	if *stateDebug {
 		a.status = stateDebugStatuses[0]
@@ -313,7 +313,7 @@ func ensureInstallation(st *store.Store) (installationInfo, error) {
 	}
 	name, err := os.Hostname()
 	if err != nil || name == "" {
-		name = "Chronicle Sidekick"
+		name = "CR Sidekick"
 	}
 	return installationInfo{
 		ID: id.String(), Name: installationMetadata(name),

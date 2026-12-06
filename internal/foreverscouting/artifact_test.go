@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/foreverscouting"
+	"github.com/Danpiel/cr-sidekick/internal/foreverscouting"
 )
 
 func writeAccount(t *testing.T, root, account, body string) string {

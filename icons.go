@@ -16,7 +16,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/Emyrk/chronicle-sidekick/internal/engine"
+	"github.com/Danpiel/cr-sidekick/internal/engine"
 )
 
 // The Chain Reaction guild icon (cr.danpiel.net) is rendered from

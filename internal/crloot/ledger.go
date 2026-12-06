@@ -1,6 +1,6 @@
 package crloot
 
-import "github.com/Emyrk/chronicle-sidekick/internal/store"
+import "github.com/Danpiel/cr-sidekick/internal/store"
 
 // StoreLedger keeps the award fingerprints and the upload times in Sidekick's
 // state.json. They belong to one site: another server starts from an empty
